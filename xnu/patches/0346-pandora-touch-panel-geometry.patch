@@ -1,0 +1,23 @@
+TOUCH: scale THP coordinates to the panel own max (patch 0346).
+
+pandora_touch maps THP cells with the 17 Pro constants 1220 x 2656. The 17 Ultra panel
+reports max 1200 x 2608 (GET_APPLICATION_INFO), and SweetHID clamps to the framebuffer
+panel size, so the constants have to follow pt.max_x / pt.max_y. Applies on top of
+0340..0345.
+
+--- a/bsd/dev/pandora_touch.c
++++ b/bsd/dev/pandora_touch.c
+@@ -1580,8 +1580,11 @@
+ 			if (pt.thp_flip & 2u) {
+ 				yc = (long)yn * 16 - yc;
+ 			}
+-			fx[found] = (int)(xc * 1220 / ((long)xn * 16));
+-			fy[found] = (int)(yc * 2656 / ((long)yn * 16));
++			/* Panel pixels in this panel's own geometry: the 17 Pro is 1220 x 2656, the
++			 * 17 Ultra reports max 1200 x 2608 (GET_APPLICATION_INFO). SweetHID clamps to
++			 * its own panel size, so the constants have to be the panel's, not the Pro's. */
++			fx[found] = (int)(xc * (pt.max_x ? pt.max_x : 1220) / ((long)xn * 16));
++			fy[found] = (int)(yc * (pt.max_y ? pt.max_y : 2656) / ((long)yn * 16));
+ 			fv[found] = v;
+ 			if (pt.thp_logs < 40) {
+ 				printf("PANDORA TOUCH: THP peak cell %u,%u value %d -> panel %d,%d\n", r, c, v,
