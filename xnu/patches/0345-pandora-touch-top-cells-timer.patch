@@ -1,0 +1,49 @@
+TOUCH: print the THP top cells every N ms, really (patch 0345).
+
+Calibration needs numbers, not thresholds: an idle frame and a frame with a finger on it
+are compared through "THP top r,c=delta ...", printed every pandora_thp_top_ms. That
+settles both whether the panel senses at all and what pandora_thp_thr should be.
+Applies on top of 0340, 0341 and 0342.
+
+--- a/bsd/dev/pandora_touch.c
++++ b/bsd/dev/pandora_touch.c
+@@ -1505,14 +1505,24 @@
+ 	/* Calibration aid: pandora_thp_top_ms=N prints the three strongest cells every N ms, so an
+ 	 * idle frame and a frame with a finger on it can be compared as numbers. */
+ 	if (pt.thp_top_ms) {
+-		uint64_t now_ms = mach_absolute_time() / 1000000ull;   /* arm64: ns */
+-		if (now_ms >= pt.thp_top_next) {
++		uint64_t now = mach_absolute_time();
++		if (now >= pt.thp_top_next) {
+ 			int v1 = -0x7fffffff, v2 = -0x7fffffff, v3 = -0x7fffffff;
+ 			unsigned i1 = 0, i2 = 0, i3 = 0;
++			uint64_t step;
++			int raw = -0x7fffffff;
++			unsigned ri = 0;
+ 
+-			pt.thp_top_next = now_ms + pt.thp_top_ms;
++			nanoseconds_to_absolutetime((uint64_t)pt.thp_top_ms * 1000000ull, &step);
++			pt.thp_top_next = now + step;
+ 			for (unsigned i = 0; i < cells; i++) {
+ 				int dv = THPD(i / cols, i % cols);
++				int rv = THP(i / cols, i % cols);
++
++				if (rv > raw) {
++					raw = rv;
++					ri = i;
++				}
+ 				if (dv > v1) {
+ 					v3 = v2; i3 = i2;
+ 					v2 = v1; i2 = i1;
+@@ -1524,9 +1534,9 @@
+ 					v3 = dv; i3 = i;
+ 				}
+ 			}
+-			printf("PANDORA TOUCH: THP top %u,%u=%d %u,%u=%d %u,%u=%d\n",
++			printf("PANDORA TOUCH: THP top %u,%u=%d %u,%u=%d %u,%u=%d raw %d at %u,%u\n",
+ 			    i1 / cols, i1 % cols, v1, i2 / cols, i2 % cols, v2,
+-			    i3 / cols, i3 % cols, v3);
++			    i3 / cols, i3 % cols, v3, raw, ri / cols, ri % cols);
+ 		}
+ 	}
+ 	int thr = (int)pt.thp_thr, found = 0, fx[PT_MAX], fy[PT_MAX], fv[PT_MAX];
