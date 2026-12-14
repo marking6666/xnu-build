@@ -9,6 +9,7 @@
  * wait on the ManagedConfiguration XPC that never answers (see STATE.md §8-9).
  */
 typedef unsigned long size_t;
+typedef unsigned long uintptr_t;
 typedef unsigned int uint32_t;
 
 extern long write(int, const void *, size_t);
