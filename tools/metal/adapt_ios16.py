@@ -1383,3 +1383,23 @@ extern "C" size_t native_bridge_metal_pandora_work(char *out,size_t size) {
 }
 ''')
 print('added the work counts to the report')
+
+
+# data-a-live 12-15: load the SpringBoard shim (tools/metal/shim/nezha_shim.c, installed as
+# .../NativeAdrenoMetal.bundle/NezhaShim) into every Metal client before its first device.
+# The dlopen hook follows u0er/unixnu-xiaomi17u's NezhaStatusBar (see docs/u0er-BORROW.md).
+edit('NativeAdrenoMetalPlugin.mm',
+     """static id clientDevice(unsigned port) {
+    if (!listedClient()) {
+        // data-a-live: which processes ask for Metal without a device""",
+     """static id clientDevice(unsigned port) {
+    {
+        static dispatch_once_t nezhaShimOnce;
+        static void *nezhaShim;
+        dispatch_once(&nezhaShimOnce, ^{
+            nezhaShim = dlopen("/System/Library/Extensions/NativeAdrenoMetal.bundle/NezhaShim", RTLD_NOW | RTLD_LOCAL);
+            NSLog(@"NEZHA SHIM: %s %s", getprogname(), nezhaShim ? "loaded" : "not loaded");
+        });
+    }
+    if (!listedClient()) {
+        // data-a-live: which processes ask for Metal without a device""")
