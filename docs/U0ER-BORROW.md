@@ -67,3 +67,68 @@ IOSurface/ImageIO/CoreText，**不链接私有 SpringBoard framework**，私有 
 - SpringBoard 加载 Metal 插件的时机是否早于 SetupAssistant 那个调用 —— 未知，靠这次日志判断；
 - 共享缓存里的 SetupAssistant 函数页是否可写（mprotect）—— 未知，shim 里会打日志；
 - 我们的 NativeAdrenoMetal 是本仓库 CI（turnip.yml）编出来的，改动后要等一次完整 turnip+metal CI。
+
+## 6. 2026-12-15 凌晨实验结果（log-shim1 .. log-sb20）
+
+### 6.1 Metal 插件 dlopen 这一路：能进 backboardd，进不了 SpringBoard
+
+- `gpupack12`：NativeAdrenoMetal 头部有空隙（12712 字节），`add_load_dylib.py` 直接加一条
+  `LC_LOAD_DYLIB @loader_path/NezhaShim`（不用等 CI）；`NezhaShim` 在
+  `/System/Library/Extensions/NativeAdrenoMetal.bundle/NezhaShim`。
+- 结果（log-shim1）：`[13.211] |backboardd| NEZHA SHIM: loaded in backboardd`。
+  SpringBoard 那一轮**没加载** Metal 插件（它那时卡在 SetupAssistant 里，还没碰 Metal），
+  所以 "靠 Metal 插件注入 SpringBoard" 在卡点前够不着。
+
+### 6.2 直接给 SpringBoard 主程序加 LC_LOAD_DYLIB：签名被废 → SpringBoardUI 断言
+
+- SpringBoard.app/SpringBoard 只有 112960 字节（真正的代码在 dyld cache 的 SpringBoard.framework）。
+  头部空隙 14928 字节，`add_load_dylib.py` 加 `LC_LOAD_DYLIB @loader_path/NezhaShim`，
+  shim 放到 `SpringBoard.app/NezhaShim`。
+- 结果（log-shim2）：`CODE SIGNING: cs_invalid_page ... SpringBoard ... allowing (remove VALID)`，
+  随后 SpringBoard 崩溃：`+[SpringBoardUI load] ... This process should not be linking or loading
+  SpringBoardUI.framework`，5 秒一次崩循环（103 次）。
+- 对照（log-probe）：只放一个**什么都不做**的 dylib 也一样崩 → 跟 shim 内容无关；
+- 对照（log-badsig）：不加载任何 dylib、只在头部 padding 翻一个字节让签名失效 → 照样 `SpringBoardUI`
+  断言崩循环（156 行）→ **根因是签名失效（cs VALID 被摘掉）**，不是加了 LC。
+- 解决：`rcodesign`（apple-platform-rs，linux musl 版，`rcodesign sign` 默认 ad-hoc）。
+  先 `extract_entitlements.py` 从原二进制 CodeSignature slot 5 取出 36KB entitlements，
+  再 `rcodesign sign --binary-identifier com.apple.springboard --entitlements-xml-file sb_entitlements.xml`
+  重签改过的 SpringBoard（还有 NezhaShim dylib）。重签后（log-sbsigned）：
+  **无 cs_invalid、无 SpringBoardUI、无 CRASH**，且 `|SpringBoard| NEZHA SHIM: loaded in SpringBoard` 出现。
+
+### 6.3 在 shim 里改共享缓存代码
+
+- 第一次 `mprotect(fn_page, …, 1|2|4)` 失败（log-sbsigned：`mprotect failed`）。
+  原因：arm64 iOS 页是 **16 KiB**（0x3FFF 对齐，不是 0xFFF），且函数在 dyld shared cache 的只读映射里。
+- 改用 `mach_vm_protect(mach_task_self_, page, len, 0, 1|2|4|0x10)`（`VM_PROT_COPY`）：
+  日志出现 `unnest of range … of DYLD shared region`，内核同时打
+  `CODE SIGNING: ... can't have both write and exec at the same time` 并把 EXEC 摘掉（页变 RW）。
+  所以写完之后**必须再 `mach_vm_protect(…, 1|4)` 恢复 RX**，否则执行该页会 SIGBUS
+  （log-sb17：`sig 10 code 0x100000002` 崩循环，页 prot 3/7）。
+  加了 re-protect 之后（log-sb18）：无崩溃。
+- 坑：`dlsym(RTLD_DEFAULT, "BYSetupAssistantNeedsToRun")` 返回 `SetupAssistant + 0x2270`；
+  用 `mov w0,#0; ret` 把入口改成 return 0 **不够**：47s 栈仍是
+  `ManagedConfiguration +0x77eac/a88d4/a8a50 → SetupAssistant +0x1044c/+0xf3f0 → SpringBoard +0x2dba10`。
+  也就是说还有一条直接走到同一个 MC 查询的路径（SetupAssistant +0x10448 的 objc_msgSend 桩）。
+- 第二次补丁（log-sb20）：在 `SetupAssistant + 0x10448`（`"BYSetupAssistantNeedsToRun is YES because
+  ManagedConfiguration says so"` 那段冷块里的 `bl objc_msgSend桩`）写成 `b +0x40`
+  （机器码 `0x14000010`，跳到 +0x10488 的"否"路径）。
+- **结果（log-sb20）**：SpringBoard 不再卡 MC —— 线程 9→12，主线程栈变成
+  `CoreServices(LaunchServices) → FrontBoardServices → FrontBoard → SpringBoard`（新的等待），
+  并在 19.1s 才加载 Metal 插件（`|SpringBoard| pandora-metal TU_DEBUG=nocb`）。
+  该新栈 47s/107s 不变，仍然没到 Lock Screen。
+
+### 6.4 当前有效 pack 与文件
+
+- `gpupack20` / `pack-sb20.img`：gpupack11（combo6 prefs + CC rename + CommCenter 停用）+ 重签的
+  SpringBoard（带 LC_LOAD_DYLIB @loader_path/NezhaShim）+ 重签的 NezhaShim（两个位置：
+  SpringBoard.app/NezhaShim、不在 metal bundle）。
+- 本地工具：`D:\ai+\ios\add_load_dylib.py`（往 Mach-O 头空隙插 LC_LOAD_DYLIB）、
+  `extract_entitlements.py`、`macho_gap.py`、`macho_imports.py`、`/opt/work/apple-codesign-0.29.0/rcodesign`。
+- 本地编译 shim（不需要 CI）：
+  `clang -target arm64-apple-ios16.0 -O2 -fno-stack-protector -c tools/metal/shim/nezha_shim.c -o /opt/work/shim.o`
+  `ld64.lld -arch arm64 -platform_version ios 16.0 16.0 -dylib -undefined dynamic_lookup -install_name @rpath/NezhaShim -o /opt/work/NezhaShim /opt/work/shim.o`
+  再用 rcodesign ad-hoc 签名。
+- 说明：turnip CI 那次（run 49373551291）在 `brew install flex` 里挂（libunistring 下载超时），
+  Metal 插件步骤被跳过；但 `SpringBoard shim` 步骤用 `if: always()` 还是编出来了（release 没有 turnip-ci
+  所以没传上去 —— `gh release upload ... || true` 吞掉了失败）。
