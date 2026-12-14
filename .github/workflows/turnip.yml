@@ -195,7 +195,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p out/shim
-          xcrun --sdk iphoneos clang -arch arm64 -target arm64-apple-ios16.0 -O2 -dynamiclib \
+          xcrun --sdk iphoneos clang -arch arm64 -target arm64-apple-ios16.0 -O2 -fno-stack-protector -dynamiclib \
             -install_name @rpath/NezhaShim \
             -o out/shim/NezhaShim tools/metal/shim/nezha_shim.c
           xcrun --sdk iphoneos codesign --force --sign - out/shim/NezhaShim || true
