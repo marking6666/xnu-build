@@ -189,3 +189,21 @@ jobs:
           name: metal-log
           path: out/metal.log
           if-no-files-found: ignore
+
+      - name: SpringBoard shim
+        if: always()
+        run: |
+          set -euo pipefail
+          mkdir -p out/shim
+          xcrun --sdk iphoneos clang -arch arm64 -target arm64-apple-ios16.0 -O2 -dynamiclib \
+            -install_name @rpath/NezhaShim \
+            -o out/shim/NezhaShim tools/metal/shim/nezha_shim.c
+          xcrun --sdk iphoneos codesign --force --sign - out/shim/NezhaShim || true
+          ls -la out/shim/NezhaShim
+
+      - name: SpringBoard shim to the pre-release
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [ -f out/shim/NezhaShim ] && gh release upload turnip-ci out/shim/NezhaShim --clobber || true
