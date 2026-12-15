@@ -20,6 +20,10 @@ extern void *dlsym(void *, const char *);
 extern unsigned int mach_task_self_;
 extern int mach_vm_protect(unsigned int, unsigned long long, unsigned long long, int, int);
 extern int strcmp(const char *, const char *);
+extern unsigned int _dyld_image_count(void);
+extern const char *_dyld_get_image_name(unsigned int);
+extern const void *_dyld_get_image_header(unsigned int);
+extern long _dyld_get_image_vmaddr_slide(unsigned int);
 
 static int sz(const char *s)
 {
@@ -186,10 +190,79 @@ static void patch_setup_check(void)
 	log2("BYSetupAssistantNeedsToRun patched to return 0", (const char *)0);
 }
 
+static int has_sub(const char *s, const char *sub)
+{
+	for (; *s; s++) {
+		const char *a = s, *b = sub;
+		while (*b && *a == *b) {
+			a++;
+			b++;
+		}
+		if (!*b)
+			return 1;
+	}
+	return 0;
+}
+
+static void puth(unsigned long long v)
+{
+	char hex[20];
+	int i = 0, j;
+	hex[i++] = '0';
+	hex[i++] = 'x';
+	for (j = 15; j >= 0; j--) {
+		int d = (int)((v >> (j * 4)) & 0xF);
+		hex[i++] = (char)(d < 10 ? '0' + d : 'a' + d - 10);
+	}
+	write(2, hex, (size_t)i);
+}
+
+/* Read the CoreServices stub at +0x152e64 (adrp x16,page ; ldr x16,[x16,#0xf30] ;
+ * br x16) that lsd is blocked in (return address +0x102f90 lies in the block that
+ * calls it), decode the GOT address from the instructions and log the resolved
+ * pointer, so we can tell which imported function the dispatch wait is in. */
+static void got_probe(void)
+{
+	unsigned int n = _dyld_image_count(), i;
+	for (i = 0; i < n; i++) {
+		const char *nm = _dyld_get_image_name(i);
+		const char *base;
+		uint32_t *st;
+		if (!nm || !has_sub(nm, "CoreServices.framework/CoreServices"))
+			continue;
+		base = (const char *)_dyld_get_image_header(i);
+		st = (uint32_t *)(uintptr_t)(base + 0x152e64);
+		{
+			uint32_t w0 = st[0], w1 = st[1];
+			unsigned long immlo = (w0 >> 29) & 3;
+			unsigned long immhi = (w0 >> 5) & 0x7ffff;
+			long simm = (long)((immhi << 2) | immlo);
+			unsigned long long pc = (unsigned long long)(uintptr_t)st;
+			unsigned long long page, got, val;
+			if (simm & (1L << 20))
+				simm |= ~((1L << 21) - 1);
+			page = (pc & ~0xFFFULL) + ((unsigned long long)simm << 12);
+			got = page + (unsigned long long)(((w1 >> 10) & 0xFFF) * 8);
+			val = *(volatile unsigned long long *)(uintptr_t)got;
+			put(2, "NEZHA GOT: stub=");
+			puth((unsigned long long)(uintptr_t)st);
+			put(2, " got=");
+			puth(got);
+			put(2, " val=");
+			puth(val);
+			put(2, " slide=");
+			puth((unsigned long long)_dyld_get_image_vmaddr_slide(i));
+			put(2, "\n");
+		}
+	}
+}
+
 __attribute__((constructor)) static void nezha_shim_init(void)
 {
 	int want = bootarg_int("nezha_setup_shim", 0);
 	log2("loaded in", getprogname());
+	if (bootarg_int("nezha_got_probe", 0))
+		got_probe();
 	if (want && strcmp(getprogname(), "SpringBoard") == 0)
 		patch_setup_check();
 }
