@@ -377,3 +377,18 @@ SpringBoard 栈还是同一个 `CoreServices +0xc84fc` 等 lsd 回话。
 - 下一步：查 workqueue 的唤醒路径（XNU `bsd/pthread/pthread_workqueue.c`、libpthread 的
   `workq_kernreturn` / `pthread_workqueue_additem_np`），看是内核没把 parked 线程唤醒，
   还是 libdispatch 的 manager 没在干活。
+
+## 15. 2026-12-16 凌晨：workqueue 报告 supported，剩下的只能在核里看
+
+- 验证 dlsym 的指针：libdispatch + 0x714fc（dispatch_get_global_queue）、+0x71310（dispatch_async_f），
+  都是真的 dispatch 入口，不是 dlsym 拿错。
+- libdispatch 源码（`src/event/event_kevent.c`）：Darwin 这版用 **kevent workqueue**——
+  `kevent_id()` + `EVFILT_WORKLOOP` 是 worker 的唤醒/提交通道（`_dispatch_event_loop_poke`）。
+  XNU 里 `SYS_kevent_id`（bsd/kern/kern_event.c:4970）和 `EVFILT_WORKLOOP` filtops 的
+  代码都在，内置 pthread provider（0019-sweet-builtin-pthread.patch 把
+  bsd/pthread/sweet_pthread_*.c 编进内核）也编译了 `pthread_workqueue.c`。
+- 加了 `_pthread_workqueue_supported()` 的探针（log-wqs）：
+  SpringBoard 和 lsd 都返回 **0x400001df**（非 0、能力位），说明 libpthread 认为 workqueue 支持。
+- 所以在用户态已经查到头：得在核里打点（workq_kernreturn / kevent_id+EVFILT_WORKLOOP /
+  workq_unpark 路径的 printk），重建内核才能知道 syscall 到没到、线程为什么没醒。
+- 当前 pinned pack：`pack-sb43.img`；boot 镜像 `loader-boot-async2.img`。
