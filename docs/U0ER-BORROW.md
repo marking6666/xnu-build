@@ -392,3 +392,56 @@ SpringBoard 栈还是同一个 `CoreServices +0xc84fc` 等 lsd 回话。
 - 所以在用户态已经查到头：得在核里打点（workq_kernreturn / kevent_id+EVFILT_WORKLOOP /
   workq_unpark 路径的 printk），重建内核才能知道 syscall 到没到、线程为什么没醒。
 - 当前 pinned pack：`pack-sb43.img`；boot 镜像 `loader-boot-async2.img`。
+
+## 16. 2026-12-16 凌晨：0347 workqueue 内核心打点 + CI
+
+- 新增 `xnu/patches/0347-pandora-workq-trace.patch`（从 /opt/work/gitcheck 的
+  bsd/kern/kern_event.c、bsd/pthread/pthread_workqueue.c 生成，前后分别是
+  kevent_id、kqueue_threadreq_initiate、workq_kernreturn、workq_kern_threadreq_initiate、
+  workq_thread_wakeup 五处 kprintf，各限前 64 次，前缀 `SWEET WQ:`）。
+- CI 注意：
+  - `marking6666/data-a-live` 的 Actions 已被禁用（422 Actions has been disabled）。
+    实际干活的是 **`marking6666/xnu-build`**（push xnu/patches/** 自动触发 xnu workflow，
+    另外它对任意 push 也会触发 turnip workflow）。
+  - 第一次 push 的 run 49601486770 等了 15 分钟没拿到 runner 被 cancel（当时 turnip
+    run 49591498619 in_progress 占着唯一 runner）。cancel turnip 后，workflow_dispatch
+    453147444 发出 run 49604830860。
+  - 经验：等 xnu 构建时别再往 xnu-build push 别的文件，否则会再拉起 turnip 抢 runner。
+- 拿到 kernel 后用 `artifact_fetch.py marking6666/xnu-build RUNID kernel.development.pandora OUT`
+  取内核，替换 H:\teleagent\kernel-touch\kernel.development.pandora，再 build_async2.sh 出镜像。
+
+## 17. 2026-12-16 凌晨 02:00-02:30：0347 打点结果 —— workqueue 链路是通的
+
+- 第一版 0347（全局前 64 次）：log-workq1 全被 pid 1 / 12 / 15 吃掉，lsd（106）和
+    SpringBoard（26）一条没有。
+- 改成按 `p_comm` 过滤（只要 lsd / SpringBoard，各 256 次上限）——第一版忘了在
+    kevent_id 块里声明 sp，CI 报 `use of undeclared identifier 'sp'`，修掉重新构建
+    （run 49612965236 success，kernel.development.pandora 16831208 字节）。
+- 结果（log-workq2）：
+  ```
+  comm        event                count  first    last
+  lsd         kevent_id            146    13.105   17.274
+  lsd         threadreq_initiate    78    13.149   18.890
+  lsd         threadreq_new         78    13.149   18.890
+  lsd         workq_kernreturn      67    13.103   18.890
+  lsd         thread_wakeup         44    13.149   18.890
+  SpringBoard kevent_id            110    12.966   18.879
+  SpringBoard threadreq_initiate   178    12.884   18.938
+  SpringBoard threadreq_new        178    12.884   18.938
+  SpringBoard workq_kernreturn     189    12.884   18.939
+  SpringBoard thread_wakeup        212    12.884   19.133
+  ```
+  （每个打点每进程各自 256 上限，上表都还没到 256，所以是实际条数；事件在 19 秒前后停下。）
+- 关键：lsd 在 14.097 秒最后一次 LSDSYNC（lsd.database 挂住）之后，
+   到 18.89 秒之间还有 354 条 SWEET WQ 事件（67 threadreq_initiate、122 kevent_id、
+   39 thread_wakeup、59 workq_kernreturn）——**用户态仍在不停向内核要线程、内核也在
+   唤醒线程**。所以「workqueue 唤醒路径坏了」这个假设不成立。
+- workq_kernreturn 的 opt 值都正常：0x400 SETUP_DISPATCH、0x80 事件管理器优先级、
+  0x20 REQTHREADS、0x40/0x100 THREAD_KEVENT/WORKLOOP_RETURN、0x200 SHOULD_NARROW。
+- dq_state 低位补链：低 32 位是 drain lock owner（bits 31-0），bit0=enqueued、bit1=uncontended sync；
+  prefs 队列 state 0x49d00000001 → low32=1 就是「enqueued」，owner 空；
+  database 队列 low32=0。所以三个挂住的队列都不是「被某个线程占着 drain lock」。
+- 结论方向：内核链路正常，卡点在 libdispatch 用户态（队列状态语义/16.7 版本差异或某个
+   内部锁）。下一步得在 lsd 进程里对 libdispatch 的 queue state / drain 路径打用户态点。
+- 现场：kernel 已是 0347 trace 版；boot 镜像 `loader-boot-workq2.img`（build_async2 的 cmdline）；
+  pinned pack 仍是 `pack-sb43.img`。
