@@ -257,3 +257,42 @@ SpringBoard 栈还是同一个 `CoreServices +0xc84fc` 等 lsd 回话。
 - `dsc_read.py`：给 canonical 地址 → 查镜像+offset，能读文件 bytes（对 GOT 页报 NOT IN SCANNED IMAGES）。
 - shim 现在带 `nezha_got_probe`（多跳）与之前所有 setup 补丁开关。
 - 当前 pinned pack：`pack-sb26.img`（gpupack26）；boot 镜像 `loader-boot-got.img`。
+
+## 10. 2026-12-15 傍晚：把 shim 注入 lsd，抓到卡死的那个 dispatch_sync
+
+### 10.1 lsd 注入
+
+- 从 `H:\teleagent\iosroot.img` 取 `/usr/libexec/lsd`（57424 字节，ad-hoc 签名，entitlements 3401 字节，
+  identifier `com.apple.lsd`）。
+- `add_load_dylib.py` 加 `LC_LOAD_DYLIB @loader_path/NezhaShim`（lsd 在 /usr/libexec，所以 shim 放在
+  `/usr/libexec/NezhaShim`）；`extract_entitlements.py` 取 entitlements（`lsd_ent.xml`），
+  `rcodesign sign --binary-identifier com.apple.lsd --entitlements-xml-file ...` 重签。
+- pkg 里增加 4 条：`lsdNew -> /usr/libexec/lsd`、`NezhaShimLS -> /usr/libexec/NezhaShim`
+  （另 SpringBoard/Shim 两条不变）。
+- 第一次没看到 lsd 日志：**tee 的 sweetnull 名单默认只有 backboardd,SpringBoard**，加了
+  `sweetnull=backboardd,SpringBoard,lsd` 才看到 `|lsd| NEZHA SHIM: loaded in lsd`。
+- shim 里 `nezha_lsd_probe=1`：在 lsd 里把 CoreServices 的 GOT 槽（canonical `0x1dac9bf30`，就是
+  got_probe 解出的那个 dispatch 入口）换成 `lsd_sync_wrap`，原值存起来；
+  wrapper 记录 (q, blk, inv) 再调原函数。
+  两个坑：`vm_protect` 要 16K 页对齐（0x3FFF）；lsd 的 map 策略拒绝 RWX 合并请求
+  （kr=2 KERN_PROTECTION_FAILURE），要分两步——先 `VM_PROT_COPY|RW` 写，写完后 `RW→RX`。
+
+### 10.2 抓到的数据（log-lsdprobe5/6/7/8）
+
+- 一共 108 次 dispatch_sync（wrapper 前 200 次都打）：
+  - 107 次有 `NEZHA LSDSYNC: done`，**只有第 108 次（idx 0x6b=107）没有 done** → 就是卡住的那次。
+  - 卡住那次的 queue 仅在这一次出现（之前的 107 次用的是别的 queue）。
+  - 队列 label（`dispatch_queue_get_label`）：**`com.apple.launchservices.prefs-0x102d072d0`**
+    （每实例一个的串行队列，名字带地址）；其它 queue 的 label 有 `com.apple.launchservices.defaults` 等。
+  - block 的 invoke：`CoreServices + 0x103068`（canonical，和之前栈上的 block 对得上）。
+- 栈（lsdprobe8）：lsd 主线程（hint 10 = kThreadWaitUserLock）在 dispatch sync 等待；
+  第二个线程（tid 602，hint 15 = kThreadWaitParkedWorkQueue）是停着的 dispatch worker。
+- `dispatch_get_main_queue` 在 lsd 里 `dlsym` 得到 NULL（所以没法直接比 main queue）。
+
+### 10.3 状态
+
+- 当前 pinned pack：`pack-sb33.img`（gpupack33）；boot 镜像 `loader-boot-lsdprobe2.img`
+  （带 `nezha_lsd_probe=1`、`sweetnull=...,lsd`）。
+- 下一步：在 wrapper 里把 queue 的 `dq_state`/`dq_width` 等字段 dump 出来（libdispatch 开源
+  `queue_internal.h` 的布局：isa/ref/…/do_targetq/do_ctxt/do_finalizer/dq_state/…/dq_label），
+  看它是不是 suspended / inactive / 被占住。
