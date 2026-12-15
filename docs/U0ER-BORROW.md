@@ -132,3 +132,78 @@ IOSurface/ImageIO/CoreText，**不链接私有 SpringBoard framework**，私有 
 - 说明：turnip CI 那次（run 49373551291）在 `brew install flex` 里挂（libunistring 下载超时），
   Metal 插件步骤被跳过；但 `SpringBoard shim` 步骤用 `if: always()` 还是编出来了（release 没有 turnip-ci
   所以没传上去 —— `gh release upload ... || true` 吞掉了失败）。
+
+## 7. 2026-12-15 上午：新卡点 = LaunchServices 死锁，udid-version 是关键
+
+### 7.1 卡点从 MC 换到 LaunchServices（等价于进度）
+
+sb20 之后 SpringBoard 卡进：
+
+```
+mach_msg ← libdispatch ← CoreServices(LaunchServices) ← FrontBoardServices(+0x45104/+0x44d98)
+  ← SpringBoard(+0x25e628/0x3013c/0xe18c8) ← FrontBoard(+0x3f13c/0x3d288) ← SpringBoard(+0xde198/0xde110/0xd97ec)
+```
+
+在 `CoreServices + 0xc84fc` 里 `bl CoreServices + 0x117b7c`：里面有 `str 'com.apple.launchservices'`
+/ `str 'dmfsupport'`（`CoreServices + 0x3203e74` 附近还有
+`str 'com.apple.launchservices'`、`/System/Library/PrivateFrameworks/UserManagement.framework/UserManagement`）。
+看 47s/107s 两次采样栈完全一样 —— 是死等不是慢。
+
+### 7.2 用 `pandora_stacks` 多采样：lsd 也卡住了
+
+boot 参数换 `pandora_stacks=SpringBoard,lsd`（64 字节以内的名字会被截断，例如
+`MobileGestaltHelper` 打印成 `MobileGestaltHel`，所以查日志要按截断名）。
+
+- `lsd[106]` 只有 2 个线程，主线程 350s 同一个栈：
+  `IconServices`（引用 `str 'Cache clear started.'`）→ `libMobileGestalt` → `dispatch` → `mach_msg`。
+- `MobileGestaltHelper[94]` 有 6 个线程，主线程在 CoreFoundation runloop（空闲），
+  不是它卡住。
+- 对照：400s 长窗口（`loader-boot-long400.img`）里 SpringBoard 一直 13 线程，
+  47/108/168/228/288/348s 栈全不变；不是超时问题，是死锁。
+
+### 7.3 查到同型案例：udid-version=1 让 MGCopyAnswer(WifiAddress) 一直等
+
+qiumochen/UniXNU-zizhan（iPadOS 18，Pong）的
+`docs/progress/2026-11-02-settings-launch.md`：
+`-[ISDefaults init] (IconServices) → MGCopyAnswer("UniqueDeviceID") → libMobileGestalt UDID 计算
+→ MGCopyAnswer(WifiAddress) → dispatch_semaphore_wait`。
+根因：libMobileGestalt 按 `IODeviceTree:/product` 的 **udid-version** 选算法，1 = SHA1(SerialNumber +
+ECID + WifiAddress + BluetoothAddress)，Wi-Fi 关着时 WifiAddress 答案永远不来；2 = ChipID-ECID，
+取 `/chosen` 的 `chip-id`、`unique-chip-id`，不碰 Wi-Fi。
+他们的修法：`make-pong-adt-ipados18.py` 里 `('udid-version', struct.pack('<I', 2 if args.unique_chip_id else 1))`
+（**小端**）。
+
+我们：`run98/phone.adt` 的 `/device-tree/product/udid-version` 是 1（原 `01000000`）。
+`adt_set_udid2.py` 改成 `struct.pack('<I', 2)`（**必须 `<I`**，第一次写成 `>I` 显示成 `0x2000000`）。
+`/chosen` 已经有 `chip-id=0x8015`、`unique-chip-id=0x50414e444f524101`，所以直接改 2 即可。
+`run98/phone.adt` 备份在 `phone.adt.udid1.bak`，`phone-bt.adt` 由 `adt_bt_props.py` 从 `phone.adt`
+重新生成（原 1 字节也不丢）。
+
+### 7.4 udid-version=2 之后
+
+`log-udid2.txt`：lsd 从 IconServices 卡点**走出来了**，新栈（47s 和 108s 一样）变成：
+
+```
+libdispatch(0x33f10/0x46cfc/0x468fc) ← CoreServices +0x102f90 (+0x102414/+0x102664/+0xff9c8/
+  0xb457c/0xb3674/0xb3098/0xb9f94/0x119328/0x1189a8) ← 未知 "?" +0x14344
+```
+
+`CoreServices +0x102f90` 附近字符串：`str 'Failed to serialize LS preferences (secure? %{BOOL}i)
+to %@: %@'`（LS 偏好序列化/保存）。也就是 lsd 从 Wi-Fi 等 UDID 那里出来以后，又卡在了 LS 偏好保存。
+SpringBoard 栈还是同一个 `CoreServices +0xc84fc` 等 lsd 回话。
+
+- `log-udid2cf.txt`：cfprefsd(3 线程) 主线程在 libdispatch/libsystem_kernel，线程 445/1307 在
+  pthread cond wait——cfprefsd 是空闲的，不是它。
+- 400s 长窗口重跑（`log-long400b.txt`，ADT 已经是 udid2）：SpringBoard 12 线程，
+  47s/108s/168s/288s/348s 不前进；lsd 2 线程不前进 —— 仍然死锁。
+- `yes` 分支试验（`log-yes1.txt`，bootarg `nezha_setup_yes=1`，shim 把 `SetupAssistant+0x10448`
+  的分支从 `b +0x40`（no 路径 `+0x10488`）改成 `b +0x10`（yes 路径 `+0x10458`））：
+  SpringBoard 栈不变（还是 `CoreServices +0xc84fc`），没看到 Setup.app 被拉起。
+
+### 7.5 现在的状态
+
+- 当前 pinned pack：`pack-sb21.img`（gpupack21 = 重签 SpringBoard + 重签 NezhaShim（带
+  `nezha_setup_yes` 开关，默认 no 分支不变））。
+- ADT：`/opt/work/run98/phone.adt` 已是 udid-version=2（备份 `phone.adt.udid1.bak`）。
+- boot 镜像：`loader-boot-udid2.img`（SpringBoard,lsd 采样）、`loader-boot-long400b.img`（400s）。
+- 新工具：`adt_set_udid2.py`、`dsc_strings.py`、`gh_tree_find.py`、`gen_build_variant.py`。
