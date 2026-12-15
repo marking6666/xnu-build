@@ -207,3 +207,32 @@ SpringBoard 栈还是同一个 `CoreServices +0xc84fc` 等 lsd 回话。
 - ADT：`/opt/work/run98/phone.adt` 已是 udid-version=2（备份 `phone.adt.udid1.bak`）。
 - boot 镜像：`loader-boot-udid2.img`（SpringBoard,lsd 采样）、`loader-boot-long400b.img`（400s）。
 - 新工具：`adt_set_udid2.py`、`dsc_strings.py`、`gh_tree_find.py`、`gen_build_variant.py`。
+
+## 8. 2026-12-15 中午：force-yes 试验与 bootarg 解析 bug
+
+- SpringBoard shim 加了 
+ezha_setup_force=1：把 BYSetupAssistantNeedsToRun 入口改成
+  mov w0,#1 ; ret（0x52800020），让 SpringBoard 走 Setup 模式，看能不能拉起 Setup.app。
+- 第一次 (log-forceyes.txt) 没生效：shim 里自己写的 ootarg_int() 只找 **第一个** 以名字首字母开头、
+  前面是空格的词，命中 
+ezha_setup_shim 后发现后面不是 = 直接返回默认值，
+  
+ezha_setup_force（以及之前的 
+ezha_setup_yes）永远读不到。
+  已改成逐个 token 比对完整名字 + =。
+- 修好后 (log-forceyes2.txt)：日志出现 |SpringBoard| BYSetupAssistantNeedsToRun forced YES，
+  SpringBoard 9 线程，主线程栈**又回到** ManagedConfiguration +0x77eac → SetupAssistant +0x1044c/+0xf3f0
+  → SpringBoard +0x2dba10 —— 说明走 yes 后，Setup 路径里还有另一处直接进 MC 查询的入口，
+  而那个入口没打补丁（force 时把 0x10448 的补丁跳过了）。
+- 再改 (log-forceyes3.txt)：force 时**也**把 SetupAssistant +0x10448 打到 yes 路径 → 日志
+  orced YES + MC call site +0x10448 patched。结果 SpringBoard 12 线程，
+  栈回到与 no 分支一样的 CoreServices LS 等待 (+0xc84fc...)，没有拉起 Setup.app、没有 Setup 进程日志。
+  也就是说 setup 判定 yes/no 两条路最后都走进同一个 LS 等待 —— **那才是当前真正的卡点**。
+- 另外：sweetnull（0048 devnull tee）和 sweetiolog（0049 IOKit trace）是两套不同的 bootarg；
+  log-sbnull.txt 里把 sweetnull 扩到 ackboardd,SpringBoard,lsd,cfprefsd，lsd 和 cfprefsd
+  没有往 /dev/null 写任何东西（0 行），拿不到它们的 stderr。
+- CoreServices +0x102f90（lsd 卡住处）：dsc_dis 看到 0x102f8c l 0x152e64（stub：adrp/ldr/br，
+  GOT 在 0x1e0153000+0xf30，静态解不出来）；附近代码在读写 LS preferences
+  （Failed to read LS preferences (secure? %{BOOL}i) from %@: %@ /
+  Failed to serialize LS preferences ...）。libdispatch 帧 0x46cfc 附近有
+  dispatch_sync called on queue already owned by current thread 的字符串 —— 是 dispatch_sync 类等待。
