@@ -358,3 +358,22 @@ SpringBoard 栈还是同一个 `CoreServices +0xc84fc` 等 lsd 回话。
   跟 prefs 队列（dirty=1, used=0）不一样：这个队列**没有排队项，但 used width = 15**。
 - 当前 pinned pack：`pack-sb40.img`（gpupack40）；boot 镜像 `loader-boot-lsdprobe2.img`。
 - 状态：SpringBoard 仍是 `+0xc84fc` 那个栈（13 线程，没变）；lsd 4 线程（主线程在 CF runloop 空闲）。
+
+## 14. 2026-12-15 深夜：发现 GCD 异步完全不执行（dispatch_async 挂了）
+
+- 在 shim 里做了个最小测试：dlsym `dispatch_get_global_queue` / `dispatch_async_f`，
+  `dispatch_async_f(global_q, 0x1234, cb)`，cb 里打一行 `NEZHA LSDSYNC: asyncf ran`。
+- `log-lsdprobe16` / `log-async1`（只 lsd 跑）与 `log-async2`（SpringBoard 也跑）：
+  两边都打印了 `NEZHA ASYNC: probe in … queued`（ggq/af/gq 都非 0），
+  但 150 秒里 **没有任何 `asyncf ran`** —— `dispatch_async_f` 排进 global queue 的 block 从来没执行。
+- 之前 `log-lsdprobe16` 只出现 lsd 的 probe：因为 cmdline 超 608 字节把最后一个
+  `nezha_async_probe=1` 截成 `nezha_async_prob`；把 `sweetiolog=…` 从 cmdline 去掉后
+  （`build_async2.sh`）SpringBoard 的 probe 才跑起来。注意：`build_shim.sh` 只 echo 长度，
+  没断言 ≤608，加参数时要看输出。
+- 解释：dispatch_sync 在串行队列上能走 inline 快路（所以之前 107 次没挂），
+  但并发队列的 sync 要 worker 线程来跑 block；worker 是 parked workqueue（hint 15），
+  但**永远不会被唤醒**；`dirty=1, used=0` 的队列也就永远没人 drain。
+  这大概率也是 SpringBoard 在 `CoreServices +0xc84fc` 等 LS 回复的真正原因。
+- 下一步：查 workqueue 的唤醒路径（XNU `bsd/pthread/pthread_workqueue.c`、libpthread 的
+  `workq_kernreturn` / `pthread_workqueue_additem_np`），看是内核没把 parked 线程唤醒，
+  还是 libdispatch 的 manager 没在干活。
