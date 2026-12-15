@@ -74,22 +74,25 @@ static int bootarg_int(const char *name, int fallback)
 	if (sysctlbyname("kern.bootargs", args, &len, (void *)0, 0) != 0)
 		return fallback;
 	args[len < sizeof args ? len : sizeof args - 1] = 0;
-	for (i = 0; args[i] && !(args[i] == name[0] && (i == 0 || args[i - 1] == ' ')); i++)
-		;
-	if (!args[i])
-		return fallback;
-	{
-		const char *p = args + i + sz(name);
-		if (*p != '=')
-			return fallback;
-		p++;
+	for (i = 0; args[i]; i++) {
+		int j;
+		const char *p;
+		if (i != 0 && args[i - 1] != ' ')
+			continue;
+		for (j = 0; name[j] && args[i + j] == name[j]; j++)
+			;
+		if (name[j] != 0 || args[i + j] != '=')
+			continue;
+		p = args + i + j + 1;
 		while (*p >= '0' && *p <= '9') {
 			v = v * 10 + (*p - '0');
 			p++;
 			seen = 1;
 		}
+		if (seen)
+			return v;
 	}
-	return seen ? v : fallback;
+	return fallback;
 }
 
 static void patch_setup_check(void)
@@ -99,6 +102,7 @@ static void patch_setup_check(void)
 	void *fn = dlsym((void *)-2, "BYSetupAssistantNeedsToRun");
 	uintptr_t page, end;
 	int kr;
+	int force = bootarg_int("nezha_setup_force", 0);
 	if (!fn) {
 		log2("BYSetupAssistantNeedsToRun not found", (const char *)0);
 		return;
@@ -142,8 +146,16 @@ static void patch_setup_check(void)
 		}
 		return;
 	}
-	((uint32_t *)fn)[0] = ret0[0];
-	((uint32_t *)fn)[1] = ret0[1];
+	/* nezha_setup_force=1: return YES instead (mov w0,#1 ; ret -> 0x52800020) so SpringBoard
+	 * goes into Setup mode and launches Setup.app instead of continuing as "setup done". */
+	if (force) {
+		((uint32_t *)fn)[0] = 0x52800020u;
+		((uint32_t *)fn)[1] = 0xd65f03c0u;
+		log2("BYSetupAssistantNeedsToRun forced YES", (const char *)0);
+	} else {
+		((uint32_t *)fn)[0] = ret0[0];
+		((uint32_t *)fn)[1] = ret0[1];
+	}
 	/* A second entry into the same MC query: the block at SetupAssistant+0x10448 calls the
 	 * objc_msgSend stub that reaches ManagedConfiguration and never returns (the frame the
 	 * kernel stack sampler sees at +0x1044c/+0xf3f0). Turn that call into a branch to the
@@ -158,7 +170,7 @@ static void patch_setup_check(void)
 		if (kr2 == 0) {
 			/* b +0x40 -> +0x10488 (the "no" path) by default;
 			 * b +0x10 -> +0x10458 (the "yes, MC says so" path) with nezha_setup_yes=1 */
-			*(uint32_t *)site = bootarg_int("nezha_setup_yes", 0) ? 0x14000004u : 0x14000010u;
+			*(uint32_t *)site = (force || bootarg_int("nezha_setup_yes", 0)) ? 0x14000004u : 0x14000010u;
 			mach_vm_protect(mach_task_self_, (unsigned long long)sp,
 					(unsigned long long)(se - sp), 0, 1 | 4);
 			log2("MC call site +0x10448 patched", (const char *)0);
