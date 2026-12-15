@@ -22,16 +22,17 @@ processes that hang (first 256 hits each).
  	assert(kqr_thread(kqr) == THREAD_NULL);
  	assert(!kqr_thread_requested(kqr));
  	struct turnstile *ts = TURNSTILE_NULL;
-@@ -7678,6 +7687,15 @@
+@@ -7678,6 +7687,16 @@
  	kevent_ctx_t kectx = &uth->uu_save.uus_kevent;
  	kqueue_t kqu;
  
 +	{
 +		static unsigned int sweet_wqk_kevent_id;
-+		if (p && sweet_wqk_kevent_id < 256 && (strcmp(sp->p_comm, "lsd") == 0 || strcmp(sp->p_comm, "SpringBoard") == 0)) {
++		proc_t sp = p;
++		if (sp && sweet_wqk_kevent_id < 256 && (strcmp(sp->p_comm, "lsd") == 0 || strcmp(sp->p_comm, "SpringBoard") == 0)) {
 +			sweet_wqk_kevent_id++;
 +			printf("SWEET WQ: kevent_id n=%u pid=%d comm=%s flags=%x nch=%d\n",
-+			    sweet_wqk_kevent_id, proc_getpid(p), p->p_comm, uap->flags, uap->nchanges);
++			    sweet_wqk_kevent_id, proc_getpid(sp), sp->p_comm, uap->flags, uap->nchanges);
 +		}
 +	}
 +
