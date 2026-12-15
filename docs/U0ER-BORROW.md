@@ -210,52 +210,50 @@ SpringBoard 栈还是同一个 `CoreServices +0xc84fc` 等 lsd 回话。
 
 ## 8. 2026-12-15 中午：force-yes 试验与 bootarg 解析 bug
 
-- SpringBoard shim 加了 
-ezha_setup_force=1：把 BYSetupAssistantNeedsToRun 入口改成
-  mov w0,#1 ; ret（0x52800020），让 SpringBoard 走 Setup 模式，看能不能拉起 Setup.app。
-- 第一次 (log-forceyes.txt) 没生效：shim 里自己写的 ootarg_int() 只找 **第一个** 以名字首字母开头、
-  前面是空格的词，命中 
-ezha_setup_shim 后发现后面不是 = 直接返回默认值，
-  
-ezha_setup_force（以及之前的 
-ezha_setup_yes）永远读不到。
-  已改成逐个 token 比对完整名字 + =。
-- 修好后 (log-forceyes2.txt)：日志出现 |SpringBoard| BYSetupAssistantNeedsToRun forced YES，
-  SpringBoard 9 线程，主线程栈**又回到** ManagedConfiguration +0x77eac → SetupAssistant +0x1044c/+0xf3f0
-  → SpringBoard +0x2dba10 —— 说明走 yes 后，Setup 路径里还有另一处直接进 MC 查询的入口，
+- SpringBoard shim 加了 `nezha_setup_force=1`：把 `BYSetupAssistantNeedsToRun` 入口改成
+  `mov w0,#1 ; ret`（0x52800020），让 SpringBoard 走 Setup 模式，看能不能拉起 Setup.app。
+- 第一次 (`log-forceyes.txt`) 没生效：shim 里自己写的 `bootarg_int()` 只找 **第一个** 以名字首字母开头、
+  前面是空格的词，命中 `nezha_setup_shim` 后发现后面不是 `=` 直接返回默认值，
+  `nezha_setup_force`（以及之前的 `nezha_setup_yes`）永远读不到。
+  已改成逐个 token 比对完整名字 + `=`。
+- 修好后 (`log-forceyes2.txt`)：日志出现 `|SpringBoard| BYSetupAssistantNeedsToRun forced YES`，
+  SpringBoard 9 线程，主线程栈**又回到** `ManagedConfiguration +0x77eac → SetupAssistant +0x1044c/+0xf3f0
+  → SpringBoard +0x2dba10` —— 说明走 yes 后，Setup 路径里还有另一处直接进 MC 查询的入口，
   而那个入口没打补丁（force 时把 0x10448 的补丁跳过了）。
-- 再改 (log-forceyes3.txt)：force 时**也**把 SetupAssistant +0x10448 打到 yes 路径 → 日志
-  orced YES + MC call site +0x10448 patched。结果 SpringBoard 12 线程，
-  栈回到与 no 分支一样的 CoreServices LS 等待 (+0xc84fc...)，没有拉起 Setup.app、没有 Setup 进程日志。
+- 再改 (`log-forceyes3.txt`)：force 时**也**把 `SetupAssistant +0x10448` 打到 yes 路径 → 日志
+  `forced YES` + `MC call site +0x10448 patched`。结果 SpringBoard 12 线程，
+  栈回到与 no 分支一样的 CoreServices LS 等待 (`+0xc84fc...`)，没有拉起 Setup.app、没有 Setup 进程日志。
   也就是说 setup 判定 yes/no 两条路最后都走进同一个 LS 等待 —— **那才是当前真正的卡点**。
-- 另外：sweetnull（0048 devnull tee）和 sweetiolog（0049 IOKit trace）是两套不同的 bootarg；
-  log-sbnull.txt 里把 sweetnull 扩到 ackboardd,SpringBoard,lsd,cfprefsd，lsd 和 cfprefsd
+- 另外：`sweetnull`（0048 devnull tee）和 `sweetiolog`（0049 IOKit trace）是两套不同的 bootarg；
+  `log-sbnull.txt` 里把 sweetnull 扩到 `backboardd,SpringBoard,lsd,cfprefsd`，lsd 和 cfprefsd
   没有往 /dev/null 写任何东西（0 行），拿不到它们的 stderr。
-- CoreServices +0x102f90（lsd 卡住处）：dsc_dis 看到 0x102f8c l 0x152e64（stub：adrp/ldr/br，
+- `CoreServices +0x102f90`（lsd 卡住处）：`dsc_dis` 看到 0x102f8c `bl 0x152e64`（stub：adrp/ldr/br，
   GOT 在 0x1e0153000+0xf30，静态解不出来）；附近代码在读写 LS preferences
-  （Failed to read LS preferences (secure? %{BOOL}i) from %@: %@ /
-  Failed to serialize LS preferences ...）。libdispatch 帧 0x46cfc 附近有
-  dispatch_sync called on queue already owned by current thread 的字符串 —— 是 dispatch_sync 类等待。
+  （`Failed to read LS preferences (secure? %{BOOL}i) from %@: %@` /
+  `Failed to serialize LS preferences ...`）。`libdispatch` 帧 0x46cfc 附近有
+  `dispatch_sync called on queue already owned by current thread` 的字符串 —— 是 dispatch_sync 类等待。
 
 ## 9. 2026-12-15 傍晚：GOT 探针解出 lsd 卡在 dispatch_sync 一类调用
 
-- 新增 
-ezha_got_probe=1：shim 构造里用 _dyld_image_count/name/header 找到 CoreServices 镜像，
-  读 CoreServices + 0x152e64 的桩（adrp/ldr/br），解出 GOT 地址读出真实指针，再顺着 1~4 跳继续解。
-  （静态解不了：GOT 页地址不在 dsc_img 扫描到的镜像 VM 区间里 → 共享区域，无法读。）
-- log-got1.txt（一跳）与 log-got2.txt（带到 4 跳的循环）结果（canonical，减去 slide 后）：
-  
-  libdispatch + 0x78ddc 是一个保存 x0-x7/d0-d7、调 +0x61e10（按一个平台字节在两个实现里二选一）、
-  恢复寄存器、r x16 的通用入口 thunk（dispatch 家族的包装/转发）。
-- 回到 lsd 栈：CoreServices +0x102f8c bl 0x152e64，调用参数 x1=&block（栈上建的 block）——
-  形态就是 dispatch_sync(queue, block)；block 的 invoke 在 CoreServices +0x103068
-  （它又调 CoreServices +0x1535e4，另又一个桩）。
-- lsd 第二线程 tid 1075 采样一直是 pc 0 lr 0 hint 15（拿不到栈）；cfprefsd 空闲。
+- 新增 `nezha_got_probe=1`：shim 构造里用 `_dyld_image_count/name/header` 找到 CoreServices 镜像，
+  读 `CoreServices + 0x152e64` 的桩（adrp/ldr/br），解出 GOT 地址读出真实指针，再顺着 1~4 跳继续解。
+  （静态解不了：GOT 页地址不在 `dsc_img` 扫描到的镜像 VM 区间里 → 共享区域，无法读。）
+- `log-got1.txt`（一跳）与 `log-got2.txt`（带到 4 跳的循环）结果（canonical，减去 slide 后）：
+  ```
+  CoreServices stub 0x152e64 -> GOT 0x1dac9bf30 -> val libdispatch + 0x71a00
+  libdispatch + 0x71a00 (又是桩) -> GOT 0x1e1d36e68 -> val libdispatch + 0x78ddc
+  ```
+  `libdispatch + 0x78ddc` 是一个保存 x0-x7/d0-d7、调 `+0x61e10`（按一个平台字节在两个实现里二选一）、
+  恢复寄存器、`br x16` 的通用入口 thunk（dispatch 家族的包装/转发）。
+  第二跳的值（libdispatch + 0x78ddc）不是 adrp 桩，循环到此停下。
+- 回到 lsd 栈：`CoreServices +0x102f8c bl 0x152e64`，调用参数 x1=&block（栈上建的 block）——
+  形态就是 `dispatch_sync(queue, block)`；block 的 invoke 在 `CoreServices +0x103068`
+  （它又调 `CoreServices +0x1535e4`，另又一个桩）。
+- lsd 第二线程 tid 1075 采样一直是 `pc 0 lr 0 hint 15`（拿不到栈）；cfprefsd 空闲。
 - 仍然没有解开：dispatch_sync 在等哪个队列、为什么永远等不到。
 
 ### 工具
 
-- dsc_read.py：给 canonical 地址 → 查镜像+offset，能读文件 bytes（对 GOT 页报 NOT IN SCANNED IMAGES）。
-- shim 现在带 
-ezha_got_probe（多跳）与之前所有 setup 补丁开关。
-- 当前 pinned pack：pack-sb26.img（gpupack26）；boot 镜像 loader-boot-got.img。
+- `dsc_read.py`：给 canonical 地址 → 查镜像+offset，能读文件 bytes（对 GOT 页报 NOT IN SCANNED IMAGES）。
+- shim 现在带 `nezha_got_probe`（多跳）与之前所有 setup 补丁开关。
+- 当前 pinned pack：`pack-sb26.img`（gpupack26）；boot 镜像 `loader-boot-got.img`。
