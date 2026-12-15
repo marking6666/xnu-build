@@ -318,3 +318,19 @@ SpringBoard 栈还是同一个 `CoreServices +0xc84fc` 等 lsd 回话。
   也不在 barrier 里，它的 target 是 root.default-qos 初始态；就是没人把它 drain 起来**。
   lsd 只有 1 个活跃线程（卡在 dispatch_sync 的 ulock 上）和 1 个 parked 的 workqueue 线程（hint 15）。
 - 当前 pinned pack：`pack-sb35.img`（gpupack35）。
+
+## 12. 2026-12-15 晚：inline 绕过 LS prefs / lsd.observers 两个死等队列
+
+- 在 lsd 的 wrapper 里加「inline-run」：如果队列 label 以 `com.apple.launchservices.prefs-` 开头，
+  不调 `dispatch_sync`，直接在调用线程上 `((void(*)(void*))inv)(blk)` 跑 block 再返回。
+  结果（log-lsdprobe11）：idx 107 inline-run、inline-done → 之后 108..156 又跑了 48 次 dispatch_sync，
+  全完成；lsd 线程 2 → 4；卡点挪到 idx 156：
+  `label=com.apple.lsd.observers`，invoke `CoreServices + 0x13cee4`，lsd 栈里出现 InstalledContentLibrary。
+- 再把 `com.apple.lsd.observers` 也加进 inline 名单（log-lsdprobe12）：
+  两次 inline（idx 108、157），160 次 dispatch_sync 全部完成；lsd 线程 4 → 5，
+  主线程回到 CoreFoundation runloop（空闲），另两个 worker 停在 InstalledContentLibrary +0x295ec/+0x45ce4
+  → CoreServices +0x81cd4/+0x82d18（也是 dispatch 等待），hint 10。
+- SpringBoard 仍是原来的 CoreServices 等待栈（12 线程，`+0xc84fc` 那条），没被 lsd 的推进解开。
+- 当前 pinned pack：`pack-sb37.img`（gpupack37）；boot 镜像 `loader-boot-lsdprobe2.img`。
+- 下一步：InstalledContentLibrary 那两个线程的 dispatch_sync 走的是别的 GOT 桩（没被我们包住），
+  要继续就得再包一个桩，或者看清它等的是哪个队列（同样 dump）。
