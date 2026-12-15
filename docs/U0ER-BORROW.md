@@ -334,3 +334,27 @@ SpringBoard 栈还是同一个 `CoreServices +0xc84fc` 等 lsd 回话。
 - 当前 pinned pack：`pack-sb37.img`（gpupack37）；boot 镜像 `loader-boot-lsdprobe2.img`。
 - 下一步：InstalledContentLibrary 那两个线程的 dispatch_sync 走的是别的 GOT 桩（没被我们包住），
   要继续就得再包一个桩，或者看清它等的是哪个队列（同样 dump）。
+
+## 13. 2026-12-15 夜：第二个 dispatch 桩 + lsd.database 队列
+
+- 顺着 lsd 新卡的 CoreServices +0x81cd4 反汇编找到调用的桩：`CoreServices + 0x152d2c`
+  → GOT **0x1dac9bc48**（不是之前那个 0x1dac9bf30）。把两个槽都换成 wrapper
+  （`lsd_sync_wrap` / `lsd_sync_wrap2`，分别保存原函数；日志加 `tag=` 区分）。
+  桩的值（原函数）分别是 0x…a00 / 0x…358（都是 libdispatch 里的 dispatch 入口）。
+- 结果（log-lsdprobe13）：170 次 call；inline 仍只命中旧的 prefs/observers；
+  新的挂点：`tag=1` 的 dispatch 到 **`com.apple.lsd.database`**（idx 161/169 没 done）。
+  同队列也有 tag=0 的调用完成过（idx 163 done）。
+- 试着把 `lsd.database` 也加进 inline 名单（log-lsdprobe14）：lsd 立刻进崩溃循环
+  （424 次 CRASH，sig 5 SIGTRAP，pc libdispatch + 0x3adf0）—— block 里会检查自己是否在
+  正确的队列上（dispatch_assert_queue 一类），inline 跑不合法。
+- 回滚 inline（pack sb40，log-lsdprobe15）并且把 `lsd.database` 也 dump 了队列字段：
+  ```
+  state = 0x0000221000000000 -> sc=0, inactive=0, in-barrier=0, pending-barrier=0,
+                                 dirty=0, width bits=17
+  dq_width = 0x0ffe = 4094 (并发 lane) -> used width = 17 - (4096-4094) = 15
+  tail = 0 (队列里没有排队的项)
+  target = root.default-qos
+  ```
+  跟 prefs 队列（dirty=1, used=0）不一样：这个队列**没有排队项，但 used width = 15**。
+- 当前 pinned pack：`pack-sb40.img`（gpupack40）；boot 镜像 `loader-boot-lsdprobe2.img`。
+- 状态：SpringBoard 仍是 `+0xc84fc` 那个栈（13 线程，没变）；lsd 4 线程（主线程在 CF runloop 空闲）。
