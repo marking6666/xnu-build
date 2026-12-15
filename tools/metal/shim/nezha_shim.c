@@ -407,6 +407,19 @@ static void async_probe(void)
 	put(2, " af=");
 	puth((unsigned long long)(uintptr_t)af);
 	put(2, "\n");
+	{
+		typedef int (*wqs_t)(void);
+		wqs_t wqs = (wqs_t)dlsym((void *)-2, "_pthread_workqueue_supported");
+		put(2, "NEZHA ASYNC: wqsym=");
+		puth((unsigned long long)(uintptr_t)wqs);
+		put(2, "\n");
+		if (wqs) {
+			int r = wqs();
+			put(2, "NEZHA ASYNC: wq_supported=");
+			puth((unsigned long long)(unsigned)r);
+			put(2, "\n");
+		}
+	}
 	if (ggq && af) {
 		void *gq = ggq(0, 0);
 		put(2, "NEZHA ASYNC: gq=");
