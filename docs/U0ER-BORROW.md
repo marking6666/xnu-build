@@ -236,3 +236,26 @@ ezha_setup_yes）永远读不到。
   （Failed to read LS preferences (secure? %{BOOL}i) from %@: %@ /
   Failed to serialize LS preferences ...）。libdispatch 帧 0x46cfc 附近有
   dispatch_sync called on queue already owned by current thread 的字符串 —— 是 dispatch_sync 类等待。
+
+## 9. 2026-12-15 傍晚：GOT 探针解出 lsd 卡在 dispatch_sync 一类调用
+
+- 新增 
+ezha_got_probe=1：shim 构造里用 _dyld_image_count/name/header 找到 CoreServices 镜像，
+  读 CoreServices + 0x152e64 的桩（adrp/ldr/br），解出 GOT 地址读出真实指针，再顺着 1~4 跳继续解。
+  （静态解不了：GOT 页地址不在 dsc_img 扫描到的镜像 VM 区间里 → 共享区域，无法读。）
+- log-got1.txt（一跳）与 log-got2.txt（带到 4 跳的循环）结果（canonical，减去 slide 后）：
+  
+  libdispatch + 0x78ddc 是一个保存 x0-x7/d0-d7、调 +0x61e10（按一个平台字节在两个实现里二选一）、
+  恢复寄存器、r x16 的通用入口 thunk（dispatch 家族的包装/转发）。
+- 回到 lsd 栈：CoreServices +0x102f8c bl 0x152e64，调用参数 x1=&block（栈上建的 block）——
+  形态就是 dispatch_sync(queue, block)；block 的 invoke 在 CoreServices +0x103068
+  （它又调 CoreServices +0x1535e4，另又一个桩）。
+- lsd 第二线程 tid 1075 采样一直是 pc 0 lr 0 hint 15（拿不到栈）；cfprefsd 空闲。
+- 仍然没有解开：dispatch_sync 在等哪个队列、为什么永远等不到。
+
+### 工具
+
+- dsc_read.py：给 canonical 地址 → 查镜像+offset，能读文件 bytes（对 GOT 页报 NOT IN SCANNED IMAGES）。
+- shim 现在带 
+ezha_got_probe（多跳）与之前所有 setup 补丁开关。
+- 当前 pinned pack：pack-sb26.img（gpupack26）；boot 镜像 loader-boot-got.img。
