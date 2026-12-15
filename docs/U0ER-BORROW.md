@@ -296,3 +296,25 @@ SpringBoard 栈还是同一个 `CoreServices +0xc84fc` 等 lsd 回话。
 - 下一步：在 wrapper 里把 queue 的 `dq_state`/`dq_width` 等字段 dump 出来（libdispatch 开源
   `queue_internal.h` 的布局：isa/ref/…/do_targetq/do_ctxt/do_finalizer/dq_state/…/dq_label），
   看它是不是 suspended / inactive / 被占住。
+
+## 11. 2026-12-15 晚：队列状态解码（lsdprobe9/10）
+
+- wrapper 现在 dump queue 前 16 个 64-bit 字（qwords=...）和 target 链（chain0/chain1 …）。
+  libdispatch 源码（apple-oss-distributions/libdispatch）：`struct dispatch_lane_s` 即 queue 类，
+  实测布局对得上：word0 isa/vtable、word3 do_targetq、word6 dq_items_tail（lane 的 __dq_opaque1）、
+  word7 dq_state、word8 dq_serialnum(0x45)、word9 dq_label、word10 dq_atomic_flags（低 16 = dq_width）。
+- 挂住的第 108 次 call（idx 0x6b）的队列（log-lsdprobe10，slide 0x... 无关，都是运行时地址）：
+  ```
+  q       = 0x101105020  label=com.apple.launchservices.prefs-0x101104ca0
+  state   = 0x0000049d00000001   -> sc=0, inactive-bits=0 (activated), in-barrier=0,
+                                     width bits=2, pending-barrier=0, dirty=1
+  width   = 0x0ffe = 4094 = DISPATCH_QUEUE_WIDTH_MAX  -> 并发的 lane（不是串行！）
+  used    = 2 - (4096 - 4094) = 0
+  tail    = 0x0000000103900700（非空 -> 队列里确实有排队的项）
+  target  = 0x1e9f6c5c0  label=com.apple.root.default-qos state=0x0060000000000000
+            （= DISPATCH_QUEUE_WIDTH_FULL_BIT | DISPATCH_QUEUE_IN_BARRIER，全局队列的初始 magic）
+  ```
+- 结论：**sync 的 work item 已经排在队列里（dirty=1、tail 非空），这个队列是激活的、没被 suspend、
+  也不在 barrier 里，它的 target 是 root.default-qos 初始态；就是没人把它 drain 起来**。
+  lsd 只有 1 个活跃线程（卡在 dispatch_sync 的 ulock 上）和 1 个 parked 的 workqueue 线程（hint 15）。
+- 当前 pinned pack：`pack-sb35.img`（gpupack35）。
