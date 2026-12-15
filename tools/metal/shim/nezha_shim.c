@@ -156,7 +156,9 @@ static void patch_setup_check(void)
 		int kr2 = mach_vm_protect(mach_task_self_, (unsigned long long)sp,
 					  (unsigned long long)(se - sp), 0, 1 | 2 | 4 | 0x10);
 		if (kr2 == 0) {
-			*(uint32_t *)site = 0x14000010u;
+			/* b +0x40 -> +0x10488 (the "no" path) by default;
+			 * b +0x10 -> +0x10458 (the "yes, MC says so" path) with nezha_setup_yes=1 */
+			*(uint32_t *)site = bootarg_int("nezha_setup_yes", 0) ? 0x14000004u : 0x14000010u;
 			mach_vm_protect(mach_task_self_, (unsigned long long)sp,
 					(unsigned long long)(se - sp), 0, 1 | 4);
 			log2("MC call site +0x10448 patched", (const char *)0);
