@@ -253,7 +253,136 @@ static void got_probe(void)
 			put(2, " slide=");
 			puth((unsigned long long)_dyld_get_image_vmaddr_slide(i));
 			put(2, "\n");
+			{
+				unsigned long long a = val;
+				int hop;
+				for (hop = 0; hop < 4; hop++) {
+					uint32_t x0 = *(volatile uint32_t *)(uintptr_t)a;
+					uint32_t x1 = *(volatile uint32_t *)(uintptr_t)(a + 4);
+					if ((x0 & 0x9F000000u) != 0x90000000u)
+						break;
+					{
+						unsigned long immlo = (x0 >> 29) & 3;
+						unsigned long immhi = (x0 >> 5) & 0x7ffff;
+						long simm = (long)((immhi << 2) | immlo);
+						unsigned long long pg, g2, v2;
+						if (simm & (1L << 20))
+							simm |= ~((1L << 21) - 1);
+						pg = (a & ~0xFFFULL) + ((unsigned long long)simm << 12);
+						g2 = pg + (unsigned long long)(((x1 >> 10) & 0xFFF) * 8);
+						v2 = *(volatile unsigned long long *)(uintptr_t)g2;
+						put(2, "NEZHA GOT hop ");
+						puth((unsigned long long)hop);
+						put(2, ": at=");
+						puth(a);
+						put(2, " got=");
+						puth(g2);
+						put(2, " val=");
+						puth(v2);
+						put(2, "\n");
+						a = v2;
+					}
+				}
+			}
 		}
+	}
+}
+
+/* ---- lsd injection probe: replace the CoreServices GOT slot that lsd's block calls
+ * (canonical 0x1dac9bf30, the dispatch_sync-family import found by got_probe) with a
+ * wrapper that logs the queue and block arguments, then calls the original. ------------- */
+static void (*g_lsd_orig)(void *, void *);
+static int g_lsd_count;
+static const char *(*g_q_label)(void *);
+
+static void lsd_sync_wrap(void *q, void *blk)
+{
+	int idx = g_lsd_count++;
+	if (idx < 200) {
+		unsigned long long inv = 0;
+		put(2, "NEZHA LSDSYNC: call ");
+		puth((unsigned long long)idx);
+		put(2, " q=");
+		puth((unsigned long long)(uintptr_t)q);
+		put(2, " blk=");
+		puth((unsigned long long)(uintptr_t)blk);
+		if ((unsigned long long)(uintptr_t)blk > 0x10000ULL) {
+			inv = *(volatile unsigned long long *)((char *)blk + 16);
+		}
+		put(2, " inv=");
+		puth(inv);
+		if (!g_q_label)
+			g_q_label = (const char *(*)(void *))dlsym((void *)-2, "dispatch_queue_get_label");
+		if (g_q_label) {
+			const char *lb = g_q_label(q);
+			put(2, " label=");
+			put(2, lb ? lb : "(null)");
+		}
+		put(2, "\n");
+	}
+	g_lsd_orig(q, blk);
+	if (idx < 200) {
+		put(2, "NEZHA LSDSYNC: done ");
+		puth((unsigned long long)idx);
+		put(2, "\n");
+	}
+}
+
+static void lsd_probe(void)
+{
+	unsigned int n = _dyld_image_count(), i;
+	for (i = 0; i < n; i++) {
+		const char *nm = _dyld_get_image_name(i);
+		const char *base;
+		long slide;
+		unsigned long long got, page, end;
+		void *orig;
+		int kr;
+		if (!nm || !has_sub(nm, "CoreServices.framework/CoreServices"))
+			continue;
+		base = (const char *)_dyld_get_image_header(i);
+		slide = _dyld_get_image_vmaddr_slide(i);
+		/* canonical 0x1dac9bf30 + slide */
+		got = (unsigned long long)(uintptr_t)(0x1dac9bf30ULL + (unsigned long long)slide);
+		page = got & ~0x3FFFULL;
+		end = (got + 8 + 0x3FFFULL) & ~0x3FFFULL;
+		/* lsd's map policy refuses write+exec in one call: copy with RW first, then RX */
+		kr = mach_vm_protect(mach_task_self_, page, end - page, 0, 1 | 2 | 0x10);
+		if (kr != 0) {
+			put(2, "NEZHA LSDSYNC: vm_protect failed kr=");
+			puth((unsigned long long)kr);
+			put(2, " got=");
+			puth(got);
+			put(2, " slide=");
+			puth((unsigned long long)slide);
+			put(2, "\n");
+			return;
+		}
+		orig = *(void **)(uintptr_t)got;
+		g_lsd_orig = (void (*)(void *, void *))orig;
+		*(void **)(uintptr_t)got = (void *)&lsd_sync_wrap;
+		mach_vm_protect(mach_task_self_, page, end - page, 0, 1 | 4);
+		put(2, "NEZHA LSDSYNC: GOT patched at ");
+		puth(got);
+		put(2, " orig=");
+		puth((unsigned long long)(uintptr_t)orig);
+		put(2, " base=");
+		puth((unsigned long long)(uintptr_t)base);
+		put(2, "\n");
+		{
+			typedef void *(*getq_t)(void);
+			getq_t getq = (getq_t)dlsym((void *)-2, "dispatch_get_main_queue");
+			put(2, "NEZHA LSDSYNC: getq=");
+			puth((unsigned long long)(uintptr_t)getq);
+			put(2, "\n");
+			if (getq) {
+				void *mq = getq();
+				put(2, "NEZHA LSDSYNC: mainq=");
+				puth((unsigned long long)(uintptr_t)mq);
+				put(2, "\n");
+			}
+		}
+		(void)kr;
 	}
 }
 
@@ -263,6 +392,8 @@ __attribute__((constructor)) static void nezha_shim_init(void)
 	log2("loaded in", getprogname());
 	if (bootarg_int("nezha_got_probe", 0))
 		got_probe();
+	if (bootarg_int("nezha_lsd_probe", 0) && strcmp(getprogname(), "lsd") == 0)
+		lsd_probe();
 	if (want && strcmp(getprogname(), "SpringBoard") == 0)
 		patch_setup_check();
 }
