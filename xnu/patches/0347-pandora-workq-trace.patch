@@ -1,36 +1,37 @@
-WORKQ: trace GCD/workqueue boundary (patch 0347).
+WORKQ: trace GCD/workqueue boundary in lsd and SpringBoard (patch 0347).
 
-Boot-time probes, first 64 hits each: kevent_id, kqueue_threadreq_initiate,
-workq_kernreturn, workq_kern_threadreq_initiate, workq_thread_wakeup.
-Purpose: find where the dispatch async worker wakeup stops.
+Proves at boot: kevent_id, kqueue_threadreq_initiate, workq_kernreturn,
+workq_kern_threadreq_initiate, workq_thread_wakeup - filtered to the two
+processes that hang (first 256 hits each).
 
 --- a/bsd/kern/kern_event.c
 +++ b/bsd/kern/kern_event.c
-@@ -4989,6 +4989,14 @@
+@@ -4989,6 +4989,15 @@
  kqueue_threadreq_initiate(kqueue_t kqu, workq_threadreq_t kqr,
      kq_index_t qos, int flags)
  {
 +	{
 +		static unsigned int sweet_wqk_reqinit;
-+		if (sweet_wqk_reqinit < 64) {
++		proc_t sp = kqu.kq->kq_p;
++		if (sp && sweet_wqk_reqinit < 256 && (strcmp(sp->p_comm, "lsd") == 0 || strcmp(sp->p_comm, "SpringBoard") == 0)) {
 +			sweet_wqk_reqinit++;
-+			printf("SWEET WQ: threadreq_initiate n=%u pid=%d qos=%d flags=%x\n",
-+			    sweet_wqk_reqinit, proc_getpid(kqu.kq->kq_p), (int)qos, flags);
++			printf("SWEET WQ: threadreq_initiate n=%u pid=%d comm=%s qos=%d flags=%x\n",
++			    sweet_wqk_reqinit, proc_getpid(sp), sp->p_comm, (int)qos, flags);
 +		}
 +	}
  	assert(kqr_thread(kqr) == THREAD_NULL);
  	assert(!kqr_thread_requested(kqr));
  	struct turnstile *ts = TURNSTILE_NULL;
-@@ -7678,6 +7686,15 @@
+@@ -7678,6 +7687,15 @@
  	kevent_ctx_t kectx = &uth->uu_save.uus_kevent;
  	kqueue_t kqu;
  
 +	{
 +		static unsigned int sweet_wqk_kevent_id;
-+		if (sweet_wqk_kevent_id < 64) {
++		if (p && sweet_wqk_kevent_id < 256 && (strcmp(sp->p_comm, "lsd") == 0 || strcmp(sp->p_comm, "SpringBoard") == 0)) {
 +			sweet_wqk_kevent_id++;
-+			printf("SWEET WQ: kevent_id n=%u pid=%d flags=%x nch=%d\n",
-+			    sweet_wqk_kevent_id, proc_getpid(p), uap->flags, uap->nchanges);
++			printf("SWEET WQ: kevent_id n=%u pid=%d comm=%s flags=%x nch=%d\n",
++			    sweet_wqk_kevent_id, proc_getpid(p), p->p_comm, uap->flags, uap->nchanges);
 +		}
 +	}
 +
@@ -39,47 +40,51 @@ Purpose: find where the dispatch async worker wakeup stops.
  
 --- a/bsd/pthread/pthread_workqueue.c
 +++ b/bsd/pthread/pthread_workqueue.c
-@@ -290,6 +290,14 @@
+@@ -290,6 +290,16 @@
  static inline void
  workq_thread_wakeup(struct uthread *uth)
  {
 +	{
 +		static unsigned int sweet_wqk_wakeup;
-+		if (sweet_wqk_wakeup < 64) {
++		thread_t mt = get_machthread(uth);
++		proc_t sp = (proc_t)get_bsdtask_info(get_threadtask(mt));
++		if (sp && sweet_wqk_wakeup < 256 && (strcmp(sp->p_comm, "lsd") == 0 || strcmp(sp->p_comm, "SpringBoard") == 0)) {
 +			sweet_wqk_wakeup++;
-+			printf("SWEET WQ: thread_wakeup n=%u pid=%d uth=%p\n",
-+			    sweet_wqk_wakeup, proc_getpid(current_proc()), (void *)uth);
++			printf("SWEET WQ: thread_wakeup n=%u pid=%d comm=%s uth=%p\n",
++			    sweet_wqk_wakeup, proc_getpid(sp), sp->p_comm, (void *)uth);
 +		}
 +	}
  	thread_wakeup_thread(workq_parked_wait_event(uth), get_machthread(uth));
  }
  
-@@ -2988,6 +2996,14 @@
+@@ -2988,6 +2998,15 @@
  	struct uthread *uth = NULL;
  
  	assert(req->tr_flags & (WORKQ_TR_FLAG_WORKLOOP | WORKQ_TR_FLAG_KEVENT));
 +	{
 +		static unsigned int sweet_wqk_treq;
-+		if (sweet_wqk_treq < 64) {
++		proc_t sp = p;
++		if (sp && sweet_wqk_treq < 256 && (strcmp(sp->p_comm, "lsd") == 0 || strcmp(sp->p_comm, "SpringBoard") == 0)) {
 +			sweet_wqk_treq++;
-+			printf("SWEET WQ: threadreq_new n=%u pid=%d qos=%d flags=%x\n",
-+			    sweet_wqk_treq, proc_getpid(p), (int)qos, (int)flags);
++			printf("SWEET WQ: threadreq_new n=%u pid=%d comm=%s qos=%d flags=%x\n",
++			    sweet_wqk_treq, proc_getpid(sp), sp->p_comm, (int)qos, (int)flags);
 +		}
 +	}
  
  	if (req->tr_flags & WORKQ_TR_FLAG_WL_OUTSIDE_QOS) {
  		workq_threadreq_param_t trp = kqueue_threadreq_workloop_param(req);
-@@ -3420,6 +3436,15 @@
+@@ -3420,6 +3439,16 @@
  	int arg3 = uap->prio;
  	struct workqueue *wq = proc_get_wqptr(p);
  	int error = 0;
 +
 +	{
 +		static unsigned int sweet_wqk_kernreturn;
-+		if (sweet_wqk_kernreturn < 64) {
++		proc_t sp = p;
++		if (sp && sweet_wqk_kernreturn < 256 && (strcmp(sp->p_comm, "lsd") == 0 || strcmp(sp->p_comm, "SpringBoard") == 0)) {
 +			sweet_wqk_kernreturn++;
-+			printf("SWEET WQ: workq_kernreturn n=%u pid=%d opt=%d arg2=%d arg3=%d\n",
-+			    sweet_wqk_kernreturn, proc_getpid(p), options, arg2, arg3);
++			printf("SWEET WQ: workq_kernreturn n=%u pid=%d comm=%s opt=%d arg2=%d arg3=%d\n",
++			    sweet_wqk_kernreturn, proc_getpid(sp), sp->p_comm, options, arg2, arg3);
 +		}
 +	}
  
