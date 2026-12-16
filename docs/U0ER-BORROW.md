@@ -487,3 +487,18 @@ SpringBoard 栈还是同一个 `CoreServices +0xc84fc` 等 lsd 回话。
   就被调用），这个结论要打个问号，需要在跑起来之后再说。
 - 现场：pinned pack `pack-sb49.img`（两槽 + dlsym 名字表 + SpringBoard 探针开）；
   boot 镜像仍是 0347 trace 版 `loader-boot-workq2.img`。
+
+## 20. 2026-12-16 中午 2：SpringBoard 卡点的深度（log-dlsym1，slide 0x32998000）
+
+- SpringBoard 12 个线程：267（主线程，hint 10 ulock）和 1186（hint 10 ulock）两个卡在同一个地方；
+  其余 hint 2（mach_msg 等）或 1226 hint 15（parked workqueue）。
+- tid 1186 的栈（canonical）：CoreServices+0xb57b8 → +0x1cbc0 → +0xe2238 → +0x1241cc → +0xc37c
+  → CoreServicesInternal +0x6834/+0x3614 → CoreFoundation +0xb7cb8/+0x367a8 → BiomeStreams +0x8bd8/+0x7894
+  → SpringBoard +0x4aabfc。它和主线程都停在 `CoreServices+0xb57b8`。
+- 主线程的 0xb57b8 是一句 `bl 0x186d88c6c` 的返回地址（0xb57b4 调用）。
+  `0x186d88c6c` 不在任何 dsc image 的 __TEXT 范围内（前后最近是 CoreServices 和 CoreFoundation 之间的大空档），
+  像 dyld 共享缓存的 stub 岛；dsc_img/dis 都解析不了它。
+- 猜测：这个 stub 是某个锁（unfair lock / pthread lock）入口。两个线程等的是同一把；
+  其余线程都在等 mach_msg（正常空闲），所以持锁者要么在另一个不显眼的线程里、要么锁状态本身坏了。
+- 下一步：用 shim 直接读 0x186d88c6c+slide 处的指令字节（或读它跳转的 GOT 值）确认是什么函数；
+  再查是谁持有/怎么卡住。
