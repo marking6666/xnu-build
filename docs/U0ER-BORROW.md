@@ -768,6 +768,34 @@ SpringBoard 栈还是同一个 `CoreServices +0xc84fc` 等 lsd 回话。
   唤醒时给用户态返回的 workloop event 字段，或者跟这个 uth 对应的 tid 的 pc/栈。
 - 现场：pinned pack `pack-sb79.img`。
 
+## 36. 2026-12-16 晚上 12：内核 workloop 过滤器的可疑分支——kqwl_owner 非空时事件被吞
+
+- 读 xnu 的 `bsd/kern/kern_event.c`，workloop 的 `workloop_filtops`：
+  - `filt_wlattach`：`NOTE_WL_THREAD_REQUEST` attach 成功后 `kn->kn_flags |= EV_CLEAR`，
+    返回 `FILTER_ACTIVE`（“Just attaching the thread request successfully will fire it”）。
+  - `filt_wlprocess`（事件投递时的过滤处理）：
+    ```c
+    if (kqwl->kqwl_owner) {
+        /* userspace sometimes due to events being delivered but not triggering
+           a drain session can cause a process of the thread request knote.
+           When that happens, the automatic deactivation due to process
+           would swallow the event, so we have to activate the knote again. */
+        knote_activate(kqwl, kn, FILTER_ACTIVE);
+    } else {
+        knote_fill_kevent(kn, kev, 0);
+        kev->fflags = kn->kn_sfflags;
+        rc |= FILTER_ACTIVE;
+    }
+    ```
+  - 即：**workloop 有 owner 时，thread request 事件被“吞掉”**（不 fill kevent，只把 knote 重新激活），
+    线程虽然被 wake，但拿不到要 drain 的事件。
+- 这和我们的现象完全对得上：
+  - poke → kevent_id → threadreq_initiate/threadreq_new → thread_wakeup 都有；
+  - 被唤醒的 worker 2ms 后 workq_kernreturn(opt=256) 回内核，没有 drain 我们的 dq_items。
+- 下一步：确认 `kqwl_owner` 是否非空（例如在 filt_wlprocess 那个分支加 trace / 或者从
+  `kqwl_request` 状态入手），并找把它清掉/避免 stale owner 的办法。
+- 现场：pinned pack `pack-sb79.img`。
+
 ## 29. 2026-12-16 晚上 5：poke → threadreq → wake 都发生了，但 block 还是不跑
 
 - 读 libdispatch 源码得到的路径：
