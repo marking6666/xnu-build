@@ -632,3 +632,23 @@ SpringBoard 栈还是同一个 `CoreServices +0xc84fc` 等 lsd 回话。
 - 所以卡点在：**并发路径把项 redirect 到 target（全局/根队列）之后，根队列的 drain 没发生**；
   串行队列走 lane_push → wakeup → drain 这条路是通的。
 - 现场：pinned pack `pack-sb70.img`。
+
+## 28. 2026-12-16 晚上 4：全局队列的项确实排在 root queue 的 dq_items 里，没人 drain
+
+- 把 `dispatch_get_global_queue(0,0)` 返回的队列按 16 个 64 位字 dump（sb71，lsd）：
+  ```
+  w0  0x1f8e3f3b8            (vtable)
+  w1  0x7fffffff7fffffff
+  w6  0x0000000101800740     (dq_items tail，非空 → 我们的 continuation 在这里)
+  w7  0x0060000000000000     (dq_state = WIDTH_FULL_BIT|IN_BARRIER，root queue 的 magic 初始值)
+  w8  0xd                    (serialnum)
+  w9  0x1a4cbca93            (label)
+  w10 0x0400400000000fff     (flags / width 0xfff)
+  w13 0x0000000101300680
+  w14 1
+  ```
+  即 async 项已经进了 root queue 的 items 链表，但 root queue 的 dq_state 仍是初始 magic（没有
+  任何 drain 痕迹）。
+- 想手动 poke：dlsym `_dispatch_root_queue_poke_and_wakeup` 返回 0（不是导出符号），
+  这条路走不通。
+- 现场：pinned pack `pack-sb72.img`。
