@@ -340,6 +340,17 @@ static void runtime_async_test(void)
 			if (pq) {
 				af(pq, (void *)0x9abc, lsd_async_cb);
 				put(2, "NEZHA RTASYNC: queued pq\n");
+				{
+					volatile unsigned long long *pw =
+						(volatile unsigned long long *)(uintptr_t)pq;
+					put(2, "NEZHA RTASYNC: pq state=");
+					puth(pw[7]);
+					put(2, " tail=");
+					puth(pw[6]);
+					put(2, " flags=");
+					puth(pw[10]);
+					put(2, "\n");
+				}
 			}
 		}
 		{
@@ -354,6 +365,38 @@ static void runtime_async_test(void)
 				if (cq) {
 					af(cq, (void *)0xdef0, lsd_async_cb);
 					put(2, "NEZHA RTASYNC: queued cq\n");
+					{
+						volatile unsigned long long *cw =
+							(volatile unsigned long long *)(uintptr_t)cq;
+						put(2, "NEZHA RTASYNC: cq state=");
+						puth(cw[7]);
+						put(2, " tail=");
+						puth(cw[6]);
+						put(2, " flags=");
+						puth(cw[10]);
+						put(2, "\n");
+					}
+				}
+			}
+		}
+		{
+			typedef void *(*qc_t)(const char *, void *);
+			qc_t qc3 = (qc_t)dlsym((void *)-2, "dispatch_queue_create");
+			void *casym2 = dlsym((void *)-2, "_dispatch_queue_attr_concurrent");
+			if (qc3 && casym2) {
+				void *cq2 = qc3("nezha.test.cq2", casym2);
+				if (cq2) {
+					volatile unsigned long long *cw = (volatile unsigned long long *)(uintptr_t)cq2;
+					unsigned long long f0 = cw[10], st0 = cw[7];
+					put(2, "NEZHA RTASYNC: cq2 orig flags=");
+					puth(f0);
+					put(2, " state=");
+					puth(st0);
+					put(2, "\n");
+					cw[10] = (f0 & ~0xffffULL) | 1ULL;
+					cw[7] = (st0 & ~0x003FFE0000000000ULL) | (4095ULL << 41);
+					put(2, "NEZHA RTASYNC: queued cq2\n");
+					af(cq2, (void *)0x1357, lsd_async_cb);
 				}
 			}
 		}
