@@ -13,6 +13,7 @@ typedef unsigned long uintptr_t;
 typedef unsigned int uint32_t;
 
 extern long write(int, const void *, size_t);
+extern int snprintf(char *, size_t, const char *, ...);
 extern int getpid(void);
 extern char *getprogname(void);
 extern int sysctlbyname(const char *, void *, size_t *, void *, size_t);
@@ -462,18 +463,54 @@ static void async_probe(void)
  * (0x1e1d36510 + slide). Logs the lock word (owner tid + flags) before acquiring. */
 static void (*g_unfair_orig)(void *, unsigned long);
 static int g_unfair_count;
+
+static unsigned int lock_self_token(void)
+{
+	unsigned long long base = 0;
+	__asm__ volatile("mrs %0, tpidrro_el0" : "=r"(base));
+	if (!base)
+		return 0;
+	return *(volatile unsigned int *)(uintptr_t)(base + 0x18);
+}
+
+static unsigned long long lock_self_tid(void)
+{
+	static int (*fn)(void *, unsigned long long *);
+	unsigned long long tid = 0;
+	if (!fn)
+		fn = (int (*)(void *, unsigned long long *))dlsym((void *)-2, "pthread_threadid_np");
+	if (fn)
+		fn((void *)0, &tid);
+	return tid;
+}
+
 static void unfair_lock_wrap(void *lock, unsigned long options)
 {
 	unsigned int val = *(volatile unsigned int *)lock;
-	if (val != 0 && g_unfair_count < 200) {
+	static unsigned int toks[128];
+	static int ntoks;
+	unsigned int tok = lock_self_token();
+	int want = (val != 0);
+	int i;
+	if (!want) {
+		for (i = 0; i < ntoks; i++)
+			if (toks[i] == tok)
+				break;
+		if (i == ntoks && ntoks < 128) {
+			toks[ntoks++] = tok;
+			want = 1;
+		}
+	}
+	if (want && g_unfair_count < 512) {
+		char buf[224];
+		int n;
 		g_unfair_count++;
-		put(2, "NEZHA UNFAIR: lock=");
-		puth((unsigned long long)(uintptr_t)lock);
-		put(2, " val=");
-		puth((unsigned long long)val);
-		put(2, " opt=");
-		puth((unsigned long long)options);
-		put(2, "\n");
+		n = snprintf(buf, sizeof(buf),
+			     "NEZHA UNFAIR: lock=%llx val=%x opt=%lx tok=%x tid=%llx\n",
+			     (unsigned long long)(uintptr_t)lock, val, options,
+			     tok, lock_self_tid());
+		if (n > 0 && n < (int)sizeof(buf))
+			write(2, buf, (size_t)n);
 	}
 	g_unfair_orig(lock, options);
 }
