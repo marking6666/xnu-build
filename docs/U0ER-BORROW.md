@@ -617,3 +617,18 @@ SpringBoard 栈还是同一个 `CoreServices +0xc84fc` 等 lsd 回话。
 - 下一步：查并发队列 drain 的区别（libdispatch 里 dq_width>1 的 wakeup/drain 路径，
   例如 `_dispatch_lane_drain` 的 width 获取/释放，或者并发队列用到的 override path）。
 - 现场：pinned pack `pack-sb68.img`。
+
+## 27. 2026-12-16 晚上 3：并发队列 async 走的是 redirect 快路
+
+- 在 dispatch_async 之后立刻 dump 队列状态（sb70）：
+  - 串行队列（pq）：state=0x001ffea400000001，tail=0x1030006c0（非空，项还在），
+    flags=0xa400400000400001 —— 走 `_dispatch_lane_push` → dirty → 等 drain，之后 worker 跑了。
+  - 并发队列（cq）：async 前 state=0x41000000000（width=2），async 后 state=0x61000000000
+    （+0x20000000000 = width+1），tail=0 —— 走的是 `_dispatch_lane_concurrent_push`
+    的 `_dispatch_queue_try_acquire_async` → `_dispatch_continuation_redirect_push`
+    （把 continuation 直接 dx_push 到 target = 全局队列），之后没人再动它。
+- 试过把并发队列的 `dq_width` 改成 1 并把 state 宽度位改成 4095<<41（sb69）再 async：
+  也不跑（vtable 还是 concurrent 的 push/drain 路径）。
+- 所以卡点在：**并发路径把项 redirect 到 target（全局/根队列）之后，根队列的 drain 没发生**；
+  串行队列走 lane_push → wakeup → drain 这条路是通的。
+- 现场：pinned pack `pack-sb70.img`。
