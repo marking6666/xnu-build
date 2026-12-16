@@ -516,3 +516,21 @@ SpringBoard 栈还是同一个 `CoreServices +0xc84fc` 等 lsd 回话。
   os_unfair_lock。接下来找持锁线程：锁字在第 1 个参数里（我们没记录 x0），需要用 shim 或
   别的办法拿到锁地址；也可能持锁者正卡在某个 XPC/mach_msg 上（和服务通信卡住）。
 - 现场：pinned pack `pack-sb51.img`（加 STUB 字节读 + GOT 值读）。
+
+## 22. 2026-12-16 中午 4：包住 os_unfair_lock_lock，记录争用锁
+
+- 通过 libsystem_platform stub 的 GOT（0x1e1d36510 + slide）把 os_unfair_lock_lock 换成 wrapper。
+- 第一次（包 sb52）SpringBoard 崩 SIGTRAP：pc libsystem_platform+0x71a0，trap 信息
+  "BUG IN CLIENT OF LIBPLATFORM: Invalid options"。原因是我们的 wrapper 只转发了一个参数，
+  而该函数实际有第二个 options 参数（x1）被 clobber 成了垃圾 → options 校验 trap。
+  改成 `wrap(lock, options)` 原样转发（包 sb53）后不崩了。
+- 打日志只记“锁字非 0”（有主/有等待者）的调用（包 sb54）：
+  - lsd：13.664 起 lock=0x20bfba1f8 val=0x103（反复）。
+  - SpringBoard：18.963 起大量争用，如 lock=0x283308270 val=0x1d03、
+    lock=0x20bfba4b8 val=0x1703、栈上的 lock=0x16faefa80（160 次）等。
+  - 锁字低位看起来是 0x?03（locked|has-waiters），owner 字段在 val>>2：
+    0x1d03→0x740(1856)、0x1703→0x5c0(1472)、0x103→0x40(64)；
+    和 sampler 看到的 tid（267/1186…）对不上，还要确认这个字段的编码/或线程 tid 来源。
+- 下一步：确认 os_unfair_lock 字里的 owner 编码（或其是否为线程 tid），把 owner 对到具体线程；
+  看那个线程在干什么（很可能卡在 XPC/mach_msg）。
+- 现场：pinned pack `pack-sb54.img`。
