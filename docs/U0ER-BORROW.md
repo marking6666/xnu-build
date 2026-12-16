@@ -445,3 +445,19 @@ SpringBoard 栈还是同一个 `CoreServices +0xc84fc` 等 lsd 回话。
    内部锁）。下一步得在 lsd 进程里对 libdispatch 的 queue state / drain 路径打用户态点。
 - 现场：kernel 已是 0347 trace 版；boot 镜像 `loader-boot-workq2.img`（build_async2 的 cmdline）；
   pinned pack 仍是 `pack-sb43.img`。
+
+## 18. 2026-12-16 上午：SpringBoard 探针试错（第三槽是 libobjc，不是 dispatch）
+
+- 想法：SpringBoard 的卡栈（CoreServices +0xc84fc → libdispatch +0x64780 / +0x34ddc）
+  可能也走 CoreServices 的 dispatch GOT 桩；把 wrap 加到 SpringBoard 就能看到它等哪个队列。
+- 从 CoreServices +0xe21cc 里看到一个调用 `CoreServices +0x1535e4` → GOT **0x1dad10270**，
+  当第三个槽也包上了（sb44），并让 lsd_probe 在 SpringBoard 里也跑。
+- 结果（log-sbprobe1）：SpringBoard 在第一条被包装的 call 上崩溃循环（140 次 SIGSEGV）：
+  pc 0x1004d8a80（非共享缓存区），bt 里有 BaseBoard / SpringBoardFoundation / libdispatch；
+  FAR=0x79654b726f467374（ASCII 数据当指针用）。原因：这个 GOT 槽的原值
+  `0x1b51647f8` → canonical 0x1800c07f8 → **/usr/lib/libobjc.A.dylib + 0x87f8**，是 ObjC 运行时
+  的函数，不是 dispatch；拿它的参数当 (queue, block) 调 dispatch_queue_get_label 就炸了。
+- 已回滚：shim 恢复两槽（0x1dac9bf30 / 0x1dac9bc48）、只在 lsd 里跑；
+  pack 重新生成 `pack-sb45.img` 并写回手机（sb44 作废）。
+- 下一步方向：不猜槽，改为在运行中的 CoreServices 里**枚举所有 GOT 槽**，找出值指向
+  libdispatch 文本段的那些（或枚举 CoreServices 里的 adrp/ldr/br 桩），只包这些。
