@@ -293,6 +293,7 @@ static void got_probe(void)
  * wrapper that logs the queue and block arguments, then calls the original. ------------- */
 static void (*g_lsd_orig)(void *, void *);
 static void (*g_lsd_orig2)(void *, void *);
+static void (*g_lsd_orig3)(void *, void *);
 static int g_lsd_count;
 static const char *(*g_q_label)(void *);
 
@@ -307,7 +308,7 @@ static void lsd_sync_common(void *q, void *blk, void (*orig)(void *, void *), in
 		g_q_label = (const char *(*)(void *))dlsym((void *)-2, "dispatch_queue_get_label");
 	if (g_q_label)
 		lb = g_q_label(q);
-	if (idx < 200) {
+	if (idx < 1000) {
 		put(2, "NEZHA LSDSYNC: call ");
 		puth((unsigned long long)idx);
 		put(2, " q=");
@@ -323,7 +324,7 @@ static void lsd_sync_common(void *q, void *blk, void (*orig)(void *, void *), in
 			put(2, lb);
 		}
 	}
-	if (idx < 200 && lb && (has_sub(lb, "launchservices.prefs") || has_sub(lb, "lsd.observers") ||
+	if (idx < 1000 && lb && (has_sub(lb, "launchservices.prefs") || has_sub(lb, "lsd.observers") ||
 				 has_sub(lb, "lsd.database"))) {
 		{
 			int k;
@@ -370,7 +371,7 @@ static void lsd_sync_common(void *q, void *blk, void (*orig)(void *, void *), in
 		return;
 	}
 	orig(q, blk);
-	if (idx < 200) {
+	if (idx < 1000) {
 		put(2, "NEZHA LSDSYNC: done ");
 		puth((unsigned long long)idx);
 		put(2, "\n");
@@ -385,6 +386,11 @@ static void lsd_sync_wrap(void *q, void *blk)
 static void lsd_sync_wrap2(void *q, void *blk)
 {
 	lsd_sync_common(q, blk, g_lsd_orig2, 1);
+}
+
+static void lsd_sync_wrap3(void *q, void *blk)
+{
+	lsd_sync_common(q, blk, g_lsd_orig3, 2);
 }
 
 static void lsd_async_cb(void *ctx)
@@ -427,6 +433,28 @@ static void async_probe(void)
 		put(2, "\n");
 		af(gq, (void *)0x1234, lsd_async_cb);
 		put(2, "NEZHA ASYNC: queued\n");
+	}
+	{
+		static const char *names[] = {
+			"dispatch_async", "dispatch_async_f", "dispatch_sync", "dispatch_sync_f",
+			"dispatch_barrier_sync", "dispatch_barrier_sync_f", "dispatch_barrier_async",
+			"dispatch_barrier_async_f", "dispatch_after", "dispatch_after_f",
+			"dispatch_apply", "dispatch_once", "dispatch_queue_create",
+			"dispatch_get_main_queue", "dispatch_get_global_queue",
+			"dispatch_async_and_wait", "dispatch_async_and_wait_f",
+			"dispatch_barrier_async_and_wait", "dispatch_barrier_async_and_wait_f",
+			"dispatch_queue_get_label", "dispatch_group_async", "dispatch_group_notify",
+			"dispatch_semaphore_wait", "dispatch_semaphore_signal", "dispatch_source_create",
+		};
+		int i;
+		for (i = 0; i < (int)(sizeof(names) / sizeof(names[0])); i++) {
+			void *sym = dlsym((void *)-2, names[i]);
+			put(2, "NEZHA DLSYM: ");
+			put(2, names[i]);
+			put(2, "=");
+			puth((unsigned long long)(uintptr_t)sym);
+			put(2, "\n");
+		}
 	}
 }
 
@@ -505,7 +533,8 @@ __attribute__((constructor)) static void nezha_shim_init(void)
 	log2("loaded in", getprogname());
 	if (bootarg_int("nezha_got_probe", 0))
 		got_probe();
-	if (bootarg_int("nezha_lsd_probe", 0) && strcmp(getprogname(), "lsd") == 0)
+	if (bootarg_int("nezha_lsd_probe", 0) &&
+	    (strcmp(getprogname(), "lsd") == 0 || strcmp(getprogname(), "SpringBoard") == 0))
 		lsd_probe();
 	if (bootarg_int("nezha_async_probe", 0) && strcmp(getprogname(), "SpringBoard") == 0)
 		async_probe();
