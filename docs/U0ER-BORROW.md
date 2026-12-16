@@ -652,3 +652,28 @@ SpringBoard 栈还是同一个 `CoreServices +0xc84fc` 等 lsd 回话。
 - 想手动 poke：dlsym `_dispatch_root_queue_poke_and_wakeup` 返回 0（不是导出符号），
   这条路走不通。
 - 现场：pinned pack `pack-sb72.img`。
+
+## 29. 2026-12-16 晚上 5：poke → threadreq → wake 都发生了，但 block 还是不跑
+
+- 读 libdispatch 源码得到的路径：
+  - 并发队列 async → `_dispatch_lane_concurrent_push` → `_dispatch_queue_try_acquire_async` 成功
+    → `_dispatch_continuation_redirect_push` → `dx_push(target)`（root/default 全局队列）；
+  - 全局队列 push → `_dispatch_root_queue_push_inline` →（空→非空时）
+    `_dispatch_root_queue_poke_and_wakeup` → `_dispatch_root_queue_poke_slow`；
+  - wlh 模式下 poke 走 `_dispatch_event_loop_poke(wlh, dq_state, flags)`
+    → `_dispatch_kevent_workloop_poke` → `_dispatch_kq_poll(kevent_id)`。
+- 对照 0347 内核 trace（log-gqstate，lsd 在 13.313 `RTASYNC: queued`）：
+  ```
+  13.314 kevent_id n=54 ... flags=403
+  13.314 threadreq_initiate n=30 qos=4
+  13.314 threadreq_new n=30 qos=4 flags=1
+  13.314 thread_wakeup n=29 uth=0xfffffff90b0aca18
+  13.315 workq_kernreturn n=41 opt=256
+  ```
+  → **poke 的 kevent 到了、内核也受理了 thread request 并唤醒了一个 worker**。
+- 但 block 还是没执行（`ASYNCRAN ctx=0x5678` 始终 0）。所以问题在**唤醒回到用户态之后**：
+  被唤醒的 worker 回来没有去 drain 那个 root queue（`_dispatch_workloop_worker_thread` →
+  `_dispatch_event_loop_merge` → `ddi_stashed_dou` 那条路）；
+- 另外注意：root queue 的 dq_state 本来就是 magic 值（`WIDTH_FULL_BIT|IN_BARRIER`），
+  “状态没变”不能当没 drain 的证据；它 pop 的是 dq_items 链表（我们看到 tail 非空）。
+- 现场：pinned pack `pack-sb72.img`。
