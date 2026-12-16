@@ -461,3 +461,29 @@ SpringBoard 栈还是同一个 `CoreServices +0xc84fc` 等 lsd 回话。
   pack 重新生成 `pack-sb45.img` 并写回手机（sb44 作废）。
 - 下一步方向：不猜槽，改为在运行中的 CoreServices 里**枚举所有 GOT 槽**，找出值指向
   libdispatch 文本段的那些（或枚举 CoreServices 里的 adrp/ldr/br 桩），只包这些。
+
+## 19. 2026-12-16 中午：槽位名字对出来了；SpringBoard 的等是 dispatch_once 里的锁
+
+- dlsym 名字表探针（async_probe 末尾，25 个 dispatch API）：
+  ```
+  dispatch_async 0x712e0   dispatch_async_f 0x71310  dispatch_sync 0x71a00
+  dispatch_sync_f 0x71a0c  dispatch_barrier_sync 0x71358  dispatch_barrier_sync_f 0x71364
+  dispatch_barrier_async 0x71328  dispatch_after 0x7122c  dispatch_apply 0x71244
+  dispatch_once 0x717c0   dispatch_queue_create 0x717f0  dispatch_get_global_queue 0x714fc
+  dispatch_async_and_wait 0x712ec  dispatch_queue_get_label 0x71820 ...
+  ```
+  → 槽0 0x71a00 = **dispatch_sync**；槽1 0x71358 = **dispatch_barrier_sync**；
+  昨天误加的第三槽 0x717c0 = **dispatch_once**（不是队列函数，所以崩）。
+- 把 SpringBoard 也包上两个槽（pack sb46/47）：SpringBoard 不崩，抓到 204 次
+  dispatch_sync/dispatch_barrier_sync 全部 done（200→1000 上限，仍全 done）。
+- SpringBoard 主线程（tid 267，hint 10）的栈：pc/lr 在 ulock 等待，向内到
+  `CoreServices +0xb57b8` 处的调用 0x186d88c6c（不在 dsc image 里，像是某个锁/系统调用桩）；
+  再往外：CoreServices +0xe2238 → +0xc84fc（dispatch_once 的 block）→ libdispatch +0x64780/+0x34ddc
+  → CoreServices +0xc7998（调用 stub 0x152d8c → GOT 0x1dac9bdd8 = dispatch_once）
+  → +0xc8318 → +0x3d428 → +0x1741c → FrontBoardServices +0x45104 → +0x44d98。
+  也就是：**SpringBoard 卡在一个 dispatch_once 的 block 里，等一把锁**，不是我们包的
+  dispatch_sync / barrier_sync（它们全返回了）。
+- 另外：dispatch_async_f 那个“永不执行”的探针是放在 dyld constructor 里的（库还没完全初始化
+  就被调用），这个结论要打个问号，需要在跑起来之后再说。
+- 现场：pinned pack `pack-sb49.img`（两槽 + dlsym 名字表 + SpringBoard 探针开）；
+  boot 镜像仍是 0347 trace 版 `loader-boot-workq2.img`。
