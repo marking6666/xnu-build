@@ -338,6 +338,17 @@ static void runtime_async_test(void)
 			put(2, ",");
 		}
 		put(2, "\n");
+		{
+			unsigned long long vt = gw[0];
+			put(2, "NEZHA VTAB: at=");
+			puth(vt);
+			put(2, " w=");
+			for (k = 0; k < 16; k++) {
+				puth(((volatile unsigned long long *)(uintptr_t)vt)[k]);
+				put(2, ",");
+			}
+			put(2, "\n");
+		}
 	}
 	{
 		typedef void (*poke_t)(void *, int, int);
