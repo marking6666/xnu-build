@@ -303,6 +303,7 @@ static unsigned long long lock_self_tid(void);
 
 static void (*g_gpush_orig)(void *, void *, unsigned int);
 static int g_gpush_n;
+static unsigned long long g_libdispatch_base;
 static void gpush_wrap(void *dq, void *dou, unsigned int qos)
 {
 	char b[160];
@@ -368,6 +369,7 @@ static void runtime_async_test(void)
 		if (kr == 0) {
 			void *o = *(void **)(uintptr_t)(vt + 11 * 8);
 			g_gpush_orig = (void (*)(void *, void *, unsigned int))o;
+			g_libdispatch_base = (unsigned long long)(uintptr_t)o - 0x70e6cULL;
 			*(void **)(uintptr_t)(vt + 11 * 8) = (void *)&gpush_wrap;
 			{
 				unsigned long long a = (unsigned long long)(uintptr_t)o;
@@ -452,6 +454,22 @@ static void runtime_async_test(void)
 		put(2, "\n");
 		af(gq, (void *)0x7777, lsd_async_cb);
 		put(2, "NEZHA PENDRESET: queued 7777\n");
+	}
+	{
+		typedef void (*pokefn_t)(void *, int, int);
+		pokefn_t poke2 = (pokefn_t)(uintptr_t)(g_libdispatch_base + 0x4494cULL);
+		volatile unsigned long long *gw3 = (volatile unsigned long long *)(uintptr_t)gq;
+		unsigned long long oldp = gw3[14];
+		gw3[14] = 0;
+		put(2, "NEZHA DIRECTPOKE: base=");
+		puth(g_libdispatch_base);
+		put(2, " oldp=");
+		puth(oldp);
+		put(2, " poke=");
+		puth((unsigned long long)(uintptr_t)poke2);
+		put(2, "\n");
+		poke2(gq, 1, 0);
+		put(2, "NEZHA DIRECTPOKE: called\n");
 	}
 	{
 		typedef void (*poke_t)(void *, int, int);
