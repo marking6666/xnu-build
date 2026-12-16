@@ -1,0 +1,55 @@
+WORKQ: trace the return/upcall of woken workqueue threads (patch 0351).
+
+--- a/bsd/pthread/pthread_workqueue.c
++++ b/bsd/pthread/pthread_workqueue.c
+@@ -3324,6 +3324,17 @@
+ 	int nevents = uap->affinity, error;
+ 	user_addr_t eventlist = uap->item;
+ 
++	{
++		static unsigned int sweet_wq3r;
++		if (p && sweet_wq3r < 400 && (strcmp(p->p_comm, "lsd") == 0 || strcmp(p->p_comm, "SpringBoard") == 0)) {
++			sweet_wq3r++;
++			printf("SWEET WQ3: ret n=%u pid=%d comm=%s opt=%x kqr=%p wl=%d\n",
++			    sweet_wq3r, proc_getpid(p), p->p_comm, (unsigned)uap->options,
++			    (void *)kqr,
++			    kqr ? (int)((kqr->tr_flags & WORKQ_TR_FLAG_WORKLOOP) != 0) : -1);
++		}
++	}
++
+ 	if (((thread_get_tag(th) & THREAD_TAG_WORKQUEUE) == 0) ||
+ 	    (uth->uu_workq_flags & UT_WORKQ_DYING)) {
+ 		return EINVAL;
+@@ -3378,6 +3389,15 @@
+ 			}
+ 		}
+ 		error = pthread_functions->workq_handle_stack_events(p, th,
++		{
++			static unsigned int sweet_wq3u;
++			if (sweet_wq3u < 400 && (strcmp(p->p_comm, "lsd") == 0 || strcmp(p->p_comm, "SpringBoard") == 0)) {
++				sweet_wq3u++;
++				printf("SWEET WQ3: upcall n=%u pid=%d comm=%s flags=%x kqr=%p tid=%d\n",
++				    sweet_wq3u, proc_getpid(p), p->p_comm, upcall_flags,
++				    (void *)kqr, (int)thread_tid(th));
++			}
++		}
+ 		    get_task_map(proc_task(p)), uth->uu_workq_stackaddr,
+ 		    uth->uu_workq_thport, eventlist, nevents, upcall_flags);
+ 		if (error) {
+@@ -4208,6 +4228,16 @@
+ 		 */
+ 		wq->wq_creator = uth = workq_pop_idle_thread(wq, UT_WORKQ_OVERCOMMIT,
+ 		    &needs_wakeup);
++		{
++			static unsigned int sweet_wq3p;
++			if (p && sweet_wq3p < 400 && (strcmp(p->p_comm, "lsd") == 0 || strcmp(p->p_comm, "SpringBoard") == 0)) {
++				sweet_wq3p++;
++				printf("SWEET WQ3: pick n=%u pid=%d comm=%s tid=%d wake=%d idle=%d nthr=%d req=%d\n",
++				    sweet_wq3p, proc_getpid(p), p->p_comm, (int)uthread_tid(uth),
++				    (int)needs_wakeup, (int)wq->wq_thidlecount,
++				    (int)wq->wq_nthreads, (int)wq->wq_reqcount);
++			}
++		}
+ 		/* Always reset the priorities on the newly chosen creator */
+ 		workq_thread_reset_pri(wq, uth, req, /*unpark*/ true);
+ 		workq_turnstile_update_inheritor(wq, get_machthread(uth),
