@@ -708,6 +708,20 @@ SpringBoard 栈还是同一个 `CoreServices +0xc84fc` 等 lsd 回话。
   worker 醒来后还是没有 drain；下一步把 dq_wakeup 槽也挂上，看 wakeup 有没有被调用、参数如何。
 - 现场：pinned pack `pack-sb75.img`。
 
+## 33. 2026-12-16 晚上 9：dq_push 有调用，dq_wakeup 一次都没被调
+
+- sb76 同时挂了 vtable slot 11（dq_push）和 slot 10（dq_wakeup，libdispatch+0x70e78）。
+- 结果（log-gwake）：
+  - `NEZHA GPUSH: dq=2184105c0 dou=103600700 qos=4` 等 **57 次**（push 正常调用）
+  - `NEZHA GWAKE:` **0 次**（只有 "patched slot10" 的启动日志）；
+  - 无崩溃。
+- 说明.root queue 的 wakeup 不走 dq_wakeup（应该是 push 内部直接 poke），
+  所以 slot 10 的钩子没被调是正常的。
+- 下一步：`_dispatch_root_queue_push` → `_dispatch_root_queue_push_inline` →
+  `_dispatch_root_queue_poke_and_wakeup` 都是内部函数（dlsym 拿不到），
+  需要靠 vtable/push 函数体的偏移去反查 poke 的地址再挂钩，或者从 kernel 侧继续。
+- 现场：pinned pack `pack-sb76.img`。
+
 ## 29. 2026-12-16 晚上 5：poke → threadreq → wake 都发生了，但 block 还是不跑
 
 - 读 libdispatch 源码得到的路径：
