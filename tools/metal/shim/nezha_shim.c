@@ -370,6 +370,37 @@ static void runtime_async_test(void)
 			g_gpush_orig = (void (*)(void *, void *, unsigned int))o;
 			*(void **)(uintptr_t)(vt + 11 * 8) = (void *)&gpush_wrap;
 			{
+				unsigned long long a = (unsigned long long)(uintptr_t)o;
+				int hop;
+				for (hop = 0; hop < 4; hop++) {
+					uint32_t x0 = *(volatile uint32_t *)(uintptr_t)a;
+					uint32_t x1 = *(volatile uint32_t *)(uintptr_t)(a + 4);
+					unsigned long immlo, immhi;
+					long simm;
+					unsigned long long pg, g2, v2;
+					if ((x0 & 0x9F000000u) != 0x90000000u)
+						break;
+					immlo = (x0 >> 29) & 3;
+					immhi = (x0 >> 5) & 0x7ffff;
+					simm = (long)((immhi << 2) | immlo);
+					if (simm & (1L << 20))
+						simm |= ~((1L << 21) - 1);
+					pg = (a & ~0xFFFULL) + ((unsigned long long)simm << 12);
+					g2 = pg + (unsigned long long)(((x1 >> 10) & 0xFFF) * 8);
+					v2 = *(volatile unsigned long long *)(uintptr_t)g2;
+					put(2, "NEZHA GPUSH: hop=");
+					puth((unsigned long long)hop);
+					put(2, " at=");
+					puth(a);
+					put(2, " got=");
+					puth(g2);
+					put(2, " val=");
+					puth(v2);
+					put(2, "\n");
+					a = v2;
+				}
+			}
+			{
 				void *o10 = *(void **)(uintptr_t)(vt + 10 * 8);
 				g_gwake_orig = (void (*)(void *, unsigned int, unsigned int))o10;
 				*(void **)(uintptr_t)(vt + 10 * 8) = (void *)&gwake_wrap;
@@ -411,6 +442,16 @@ static void runtime_async_test(void)
 			}
 			put(2, "\n");
 		}
+	}
+	{
+		volatile unsigned long long *gw2 = (volatile unsigned long long *)(uintptr_t)gq;
+		unsigned long long oldp = gw2[14];
+		gw2[14] = 0;
+		put(2, "NEZHA PENDRESET: old=");
+		puth(oldp);
+		put(2, "\n");
+		af(gq, (void *)0x7777, lsd_async_cb);
+		put(2, "NEZHA PENDRESET: queued 7777\n");
 	}
 	{
 		typedef void (*poke_t)(void *, int, int);
