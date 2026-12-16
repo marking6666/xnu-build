@@ -1,0 +1,89 @@
+WORKQ: trace the addthreads worker creation path for lsd and SpringBoard (patch 0350).
+
+--- a/bsd/pthread/pthread_workqueue.c
++++ b/bsd/pthread/pthread_workqueue.c
+@@ -1043,6 +1043,15 @@
+ 	thread_t th;
+ 
+ 	wq->wq_nthreads++;
++	{
++		static unsigned int sweet_wq2a;
++		if (p && sweet_wq2a < 256 && (strcmp(p->p_comm, "lsd") == 0 || strcmp(p->p_comm, "SpringBoard") == 0)) {
++			sweet_wq2a++;
++			printf("SWEET WQ2: addidle n=%u pid=%d comm=%s nthreads=%d\n",
++			    sweet_wq2a, proc_getpid(p), p->p_comm, (int)wq->wq_nthreads);
++		}
++	}
++
+ 
+ 	workq_unlock(wq);
+ 
+@@ -1083,6 +1092,15 @@
+ 	 * it is the responsibility of the callers of this function
+ 	 * to do so when it fails.
+ 	 */
++	{
++		static unsigned int sweet_wq2f;
++		if (p && sweet_wq2f < 256 && (strcmp(p->p_comm, "lsd") == 0 || strcmp(p->p_comm, "SpringBoard") == 0)) {
++			sweet_wq2f++;
++			printf("SWEET WQ2: addidle-fail n=%u pid=%d comm=%s kret=%d\n",
++			    sweet_wq2f, proc_getpid(p), p->p_comm, (int)kret);
++		}
++	}
++
+ 	wq->wq_nthreads--;
+ 	return false;
+ }
+@@ -1739,6 +1757,17 @@
+ workq_schedule_delayed_thread_creation(struct workqueue *wq, int flags)
+ {
+ 	assert(!preemption_enabled());
++	{
++		static unsigned int sweet_wq2d;
++		proc_t sp = current_proc();
++		if (sp && sweet_wq2d < 256 && (strcmp(sp->p_comm, "lsd") == 0 || strcmp(sp->p_comm, "SpringBoard") == 0)) {
++			sweet_wq2d++;
++			printf("SWEET WQ2: delayed n=%u pid=%d comm=%s req=%d flags=%x\n",
++			    sweet_wq2d, proc_getpid(sp), sp->p_comm,
++			    (int)wq->wq_reqcount, flags);
++		}
++	}
++
+ 
+ 	if (!workq_thread_call_prepost(wq, WQ_DELAYED_CALL_SCHEDULED,
+ 	    WQ_DELAYED_CALL_PENDED, WQ_IMMEDIATE_CALL_PENDED |
+@@ -2850,6 +2879,16 @@
+ 	struct workqueue *wq = proc_get_wqptr(p);
+ 	uint32_t unpaced, upcall_flags = WQ_FLAG_THREAD_NEWSPI;
+ 	int ret = 0;
++	{
++		static unsigned int sweet_wq2r;
++		if (p && sweet_wq2r < 256 && (strcmp(p->p_comm, "lsd") == 0 || strcmp(p->p_comm, "SpringBoard") == 0)) {
++			sweet_wq2r++;
++			printf("SWEET WQ2: reqthreads n=%u pid=%d comm=%s count=%u pp=%lx coop=%d\n",
++			    sweet_wq2r, proc_getpid(p), p->p_comm, reqcount,
++			    (long)pp, (int)cooperative);
++		}
++	}
++
+ 
+ 	if (wq == NULL || reqcount <= 0 || reqcount > UINT16_MAX ||
+ 	    qos == THREAD_QOS_UNSPECIFIED) {
+@@ -4158,6 +4197,17 @@
+ 
+ again:
+ 	uth = wq->wq_creator;
++	{
++		static unsigned int sweet_wq2s;
++		if (p && sweet_wq2s < 256 && (strcmp(p->p_comm, "lsd") == 0 || strcmp(p->p_comm, "SpringBoard") == 0)) {
++			sweet_wq2s++;
++			printf("SWEET WQ2: sched n=%u pid=%d comm=%s creator=%p idle=%d nthreads=%d req=%d\n",
++			    sweet_wq2s, proc_getpid(p), p->p_comm, (void *)uth,
++			    (int)wq->wq_thidlecount, (int)wq->wq_nthreads,
++			    (int)wq->wq_reqcount);
++		}
++	}
++
+ 
+ 	if (!wq->wq_reqcount) {
+ 		/*
