@@ -853,3 +853,24 @@ SpringBoard 栈还是同一个 `CoreServices +0xc84fc` 等 lsd 回话。
   所以这里看不到它的 event。
 - 下一步：盯 _dispatch_worker_thread2 → _dispatch_root_queue_drain 这条（global root queue 的 worker callback）。
 - 现场：boot 镜像 loader-boot-wlevent.img（0349 kernel）；pinned pack pack-sb79.img。
+## 39. 2026-12-17 凌晨 3：root queue drain 的代码路径 + gq 结构布局确认
+- 读 libdispatch _dispatch_worker_thread2(pp)：
+  - 由 pp 算出 dq = _dispatch_get_root_queue(_dispatch_qos_from_pp(pp), rq_flags)
+  - 然后 os_atomic_dec(&dq->dgq_pending)（assert>=0）
+  - 调 _dispatch_root_queue_drain(dq, dq->dq_priority, invoke_flags)
+- _dispatch_root_queue_drain 循环调 _dispatch_root_queue_drain_one(dq)：
+  - os_atomic_xchg(&dq->dq_items_head, DISPATCH_ROOT_QUEUE_MEDIATOR)；
+  - head==NULL → 看 tail 是否非空（竞争等待），否则返回 NULL（无工作）；
+  - head==MEDIATOR → 输了竞争，等待后重试或返回 NULL；
+  - 正常 head 是 item → 取 next，写回 head，调 _dispatch_root_queue_poke 后返回该 item。
+- 把 gq dump 扩到 24 字（sb80，kernel 仍是 0349）：
+  - … 16 字之后（w16）又出现同样的 vtable 头 —— 说明 _dispatch_root_queues 是数组，
+    每个 root queue 对象正好 0x80 字节（16 字），下一个元素紧跟在后面。
+  - 结合 push 路径的反汇编（str x19,[x20,#0x68]；CAS 在 [x0,#0x70]）:
+    - w6 (0x30) = dq_items_tail = 0x101800680（非空）
+    - w13 (0x68) = dq_items_head = 0x101800680（等于 tail，只有一个项）
+    - w14 (0x70) = dgq_pending = 1
+    - 没有 MEDIATOR 哨兵值（~0），head/tail 一致，drain_one 应该能取到 item。
+- 下一步：既然 drain_one 数据看起来没问题，那要看 _dispatch_worker_thread2 到底有没有被调用
+  （比如 pending 是否被 dec 回 0）……需要在 woken worker 醒来后某个时刻再读一次 gq 的 w14。
+- 现场：pinned pack pack-sb80.img；boot 镜像 loader-boot-wlevent.img（0349 kernel）。
