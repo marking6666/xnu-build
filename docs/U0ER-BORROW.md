@@ -601,3 +601,19 @@ SpringBoard 栈还是同一个 `CoreServices +0xc84fc` 等 lsd 回话。
 - 也就是说：前面 dispatch_once 里那把锁已经过了；现在挡在 MediaExperience 的 XPC 上。
   整个系统的 XPC 服务端处理要靠 GCD 异步——这正好是「worker 不干活」那一块。
 - 现场：pinned pack `pack-sb66.img`。
+
+## 26. 2026-12-16 晚上 2：worker 是活的；**并发队列**才不 drain
+
+- 给异步回调加线程 id（sb67）：lsd 的 caller_tid=0x240(576) → 回调 tid=0x250(592)；
+  SpringBoard caller_tid=0x1f5(501) → 回调 tid=0x1fd(509)。**不同线程** → 私有串行队列的
+  dispatch_async 是被 worker 线程执行的（不是 inline 快路）。
+- 再加一个私有**并发**队列测试（sb68，`_dispatch_queue_attr_concurrent`）：
+  - 串行队列 ctx=0x9abc → 跑（worker）
+  - 并发队列 ctx=0xdef0 → **不跑**
+  - 全局队列 ctx=0x5678 → 不跑
+- 结论修正：dispatch / worker 本身没坏；**只有并发队列（width>1）的 drain 不工作**
+  （串行队列正常，全局队列就是并发队列所以也不工作）。这正好解释之前那几个卡住的
+  并发队列（prefs / observers / database），以及 XPC 服务端（libxpc 常用并发队列）不回包。
+- 下一步：查并发队列 drain 的区别（libdispatch 里 dq_width>1 的 wakeup/drain 路径，
+  例如 `_dispatch_lane_drain` 的 width 获取/释放，或者并发队列用到的 override path）。
+- 现场：pinned pack `pack-sb68.img`。
