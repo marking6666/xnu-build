@@ -937,3 +937,20 @@ o adb：db devices/astboot devices 都空，PnP 里也没有
     _dispatch_worker_thread2 的 workqueue 回调 —— 跟 dgq_pending 不降的观测一致。
 - 下一步（设备回来后）：用 sb83 的 dlsym 探针确认真实 libsystem_pthread 里这些符号/偏移，
   以及在 workloop 分支上加观察（谁在当 wlh servicer）。
+## 45. 2026-12-17 凌晨 9：addthreads 内核路径（WQOPS_QUEUE_REQTHREADS → workq_reqthreads → schedule_creator）
+- 设备仍不在。
+- 读 xnu pthread_workqueue.c：
+  - WQOPS_QUEUE_REQTHREADS → workq_reqthreads(p, arg2=count, arg3=priority, false)；
+  - 先补足 unpaced（pop idle thread + workq_thread_wakeup），再 workq_threadreq_enqueue；
+  - enqueue 成功后 workq_schedule_creator(p, wq, CAN_CREATE_THREADS)：
+    - 有 wq_creator → 改优先级/唤醒它；
+    - 有人 idle → pop 一个并 workq_thread_wakeup；
+    - 都没有 → workq_add_new_idle_thread（新线程）或 workq_schedule_delayed_thread_creation（延迟创建）；
+    - 另有 AST_KEVENT_REDRIVE_THREADREQ 的 redrive 路径。
+  - workq_thread_return 给线程的 upcall_flags：非 workloop 的 kqr（KEVENT）会加 WQ_FLAG_THREAD_KEVENT
+    → _pthread_wqthread 走 kevent 分支（__libdispatch_keventfunction，之后 opt=0x40）；
+    workloop 的 kqr → WQ_FLAG_THREAD_WORKLOOP|KEVENT（之后 opt=0x100）。
+    kqr==NULL 的普通 park 才走 WQ_FLAG_THREAD_RETURN(0x4) 的 workq_cb 分支。
+- 下一步可以查的是：请求是否一路走到 add_new_idle_thread / 延迟创建 / redrive（这些路径可能在
+  我们这个 sweet 内核环境里卡住）—— 需要设备回来加 trace 验证。
+- 现场无变化：pack-sb83.img（未写入），设备里上次 sb82。
