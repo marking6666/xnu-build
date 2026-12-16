@@ -502,3 +502,17 @@ SpringBoard 栈还是同一个 `CoreServices +0xc84fc` 等 lsd 回话。
   其余线程都在等 mach_msg（正常空闲），所以持锁者要么在另一个不显眼的线程里、要么锁状态本身坏了。
 - 下一步：用 shim 直接读 0x186d88c6c+slide 处的指令字节（或读它跳转的 GOT 值）确认是什么函数；
   再查是谁持有/怎么卡住。
+
+## 21. 2026-12-16 中午 3：那个 stub 就是 os_unfair_lock_lock
+
+- log-stub1：在 SpringBoard 里读 0x186d88c6c+slide 的 8 个指令字：
+  `b0256c10 9118d210 d61f0200 b0256c10 91196210 ...` → 是 `adrp x16; add x16,#imm; br x16` 的跳板，
+  adrp 页码 0x4ad81、add #0x634 → 目标 0x1d1b09634 → libsystem_platform.dylib + 0x8634
+  （那里又是 adrp/ldr GOT/br：GOT 0x1e1d36510）。
+- log-stub2：读 GOT → slide 0x0dec4000 时 0x1df9c6320 → canonical 0x1d1b02320
+  → libsystem_platform.dylib + 0x1320。反汇编：`mov w8,#0; mrs x9,tpidrro_el0; ldr w2,[x9,#0x18];
+  casa w8,w2,[x0]; ... b +0x7094(slow path)` —— **os_unfair_lock_lock**。
+- 所以 SpringBoard 的 tid 267（主线程）和 tid 1186 都是在 CoreServices+0xb57b8 处等同一把
+  os_unfair_lock。接下来找持锁线程：锁字在第 1 个参数里（我们没记录 x0），需要用 shim 或
+  别的办法拿到锁地址；也可能持锁者正卡在某个 XPC/mach_msg 上（和服务通信卡住）。
+- 现场：pinned pack `pack-sb51.img`（加 STUB 字节读 + GOT 值读）。
