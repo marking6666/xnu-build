@@ -793,6 +793,40 @@ static void async_probe(void)
 				put(2, "\n");
 			}
 		}
+		{
+			static const char *pnames[] = {
+				"_pthread_workqueue_setup", "_pthread_workqueue_addthreads",
+				"_pthread_workqueue_add_cooperativethreads", "_pthread_wqthread",
+				"_pthread_workqueue_thread", "pthread_workqueue_setup",
+				"_pthread_start", "_pthread_workqueue_should_narrow",
+				"_pthread_workqueue_override_start_direct",
+			};
+			int i;
+			for (i = 0; i < (int)(sizeof(pnames) / sizeof(pnames[0])); i++) {
+				void *sym = dlsym((void *)-2, pnames[i]);
+				put(2, "NEZHA PDSYM: ");
+				put(2, pnames[i]);
+				put(2, "=");
+				puth((unsigned long long)(uintptr_t)sym);
+				put(2, "\n");
+			}
+		}
+		{
+			unsigned int nimg = _dyld_image_count();
+			unsigned int j;
+			for (j = 0; j < nimg; j++) {
+				const char *nm = _dyld_get_image_name(j);
+				if (nm && has_sub(nm, "libsystem_pthread")) {
+					put(2, "NEZHA PIMG: ");
+					put(2, nm);
+					put(2, " base=");
+					puth((unsigned long long)(uintptr_t)_dyld_get_image_header(j));
+					put(2, " slide=");
+					puth((unsigned long long)_dyld_get_image_vmaddr_slide(j));
+					put(2, "\n");
+				}
+			}
+		}
 	}
 }
 
