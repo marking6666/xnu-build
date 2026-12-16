@@ -1,0 +1,43 @@
+WORKQ: trace constrained allowance inputs (patch 0353).
+
+--- a/bsd/pthread/pthread_workqueue.c
++++ b/bsd/pthread/pthread_workqueue.c
+@@ -3696,6 +3696,17 @@
+ 		assert(max_count > 0);
+ 		max_count--;
+ 	}
++	{
++		static unsigned int sweet_wq5a;
++		proc_t sp0 = current_proc();
++		if (sp0 && sweet_wq5a < 400 && (strcmp(sp0->p_comm, "lsd") == 0 || strcmp(sp0->p_comm, "SpringBoard") == 0)) {
++			sweet_wq5a++;
++			printf("SWEET WQ5: allow0 n=%u pid=%d comm=%s qos=%d sched=%u maxc=%u hasuth=%d\n",
++			    sweet_wq5a, proc_getpid(sp0), sp0->p_comm, (int)at_qos,
++			    (unsigned)wq->wq_constrained_threads_scheduled,
++			    (unsigned)wq_max_constrained_threads, uth ? 1 : 0);
++		}
++	}
+ 	if (max_count >= wq_max_constrained_threads) {
+ 		WQ_TRACE_WQ(TRACE_wq_constrained_admission | DBG_FUNC_NONE, wq, 1,
+ 		    wq->wq_constrained_threads_scheduled,
+@@ -3736,6 +3747,20 @@
+ 		thactive_count--;
+ 	}
+ 
++	{
++		static unsigned int sweet_wq5;
++		proc_t sp = current_proc();
++		if (sp && sweet_wq5 < 400 && (strcmp(sp->p_comm, "lsd") == 0 || strcmp(sp->p_comm, "SpringBoard") == 0)) {
++			sweet_wq5++;
++			printf("SWEET WQ5: allow n=%u pid=%d comm=%s qos=%d sched=%u maxc=%u th=%u busy=%u par=%u uth=%d\n",
++			    sweet_wq5, proc_getpid(sp), sp->p_comm, (int)at_qos,
++			    (unsigned)wq->wq_constrained_threads_scheduled,
++			    (unsigned)wq_max_constrained_threads,
++			    (unsigned)thactive_count, (unsigned)busycount,
++			    (unsigned)wq_max_parallelism[_wq_bucket(at_qos)],
++			    uth ? 1 : 0);
++		}
++	}
+ 	count = wq_max_parallelism[_wq_bucket(at_qos)];
+ 	if (count > thactive_count + busycount) {
+ 		count -= thactive_count + busycount;
