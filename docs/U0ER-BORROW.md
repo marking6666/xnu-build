@@ -820,3 +820,19 @@ SpringBoard 栈还是同一个 `CoreServices +0xc84fc` 等 lsd 回话。
 - 另外注意：root queue 的 dq_state 本来就是 magic 值（`WIDTH_FULL_BIT|IN_BARRIER`），
   “状态没变”不能当没 drain 的证据；它 pop 的是 dq_items 链表（我们看到 tail 非空）。
 - 现场：pinned pack `pack-sb72.img`。
+
+## 37. 2026-12-17 凌晨：owner 假设被否掉——filt_wlprocess 里 owner 恒为 0
+
+- 新内核补丁  348-pandora-wl-owner-trace.patch（xnu-build CI run 49798192311 成功）：
+  在 ilt_wlprocess 和 ilt_wlattach 里打印 kqwl->kqwl_owner、	r_kq_qos_index、
+  kqwl_wakeup_qos（lsd/SpringBoard，前 256 条）。
+- 结果（log-wlowner，512 条 SWEET WL）：
+  - **SWEET WL: process 256 条全部 owner=0**（0 条非零）→ 吞事件的
+    if (kqwl->kqwl_owner) 分支根本没走到，owner 假设否掉。
+  - attach 256 条里有 17 条 owner 非零，都是 flags=0x88 的 attach（不是 thread request），
+    集中在 19.18s 的 SpringBoard，属于正常 ownership。
+  - process 的 qosis/wakeqos 在 3~6 之间变化（qos 正常）。
+- 也就是说：thread request 事件被正常 knote_fill_kevent 投递给 worker，
+  worker 醒来仍然没有 drain。后面得看 libdispatch 用户态 merge 那一段
+  （它拿到的 event 字段 / ddi_stashed_dou 有没有被设上）。
+- 现场：boot 镜像 loader-boot-wlowner.img（0348 kernel）；pinned pack pack-sb79.img。
