@@ -458,6 +458,26 @@ static void async_probe(void)
 	}
 }
 
+/* ---- os_unfair_lock_lock wrapper through the libsystem_platform stub GOT slot
+ * (0x1e1d36510 + slide). Logs the lock word (owner tid + flags) before acquiring. */
+static void (*g_unfair_orig)(void *, unsigned long);
+static int g_unfair_count;
+static void unfair_lock_wrap(void *lock, unsigned long options)
+{
+	unsigned int val = *(volatile unsigned int *)lock;
+	if (val != 0 && g_unfair_count < 200) {
+		g_unfair_count++;
+		put(2, "NEZHA UNFAIR: lock=");
+		puth((unsigned long long)(uintptr_t)lock);
+		put(2, " val=");
+		puth((unsigned long long)val);
+		put(2, " opt=");
+		puth((unsigned long long)options);
+		put(2, "\n");
+	}
+	g_unfair_orig(lock, options);
+}
+
 static void lsd_probe(void)
 {
 	unsigned int n = _dyld_image_count(), i;
@@ -541,6 +561,27 @@ static void lsd_probe(void)
 				puth(g2);
 				put(2, " val=");
 				puth(v2);
+				put(2, "\n");
+			}
+		}
+		{
+			unsigned long long g3 = 0x1e1d36510ULL + (unsigned long long)slide;
+			unsigned long long pg3 = g3 & ~0x3FFFULL;
+			unsigned long long en3 = (g3 + 8 + 0x3FFFULL) & ~0x3FFFULL;
+			int kr3 = mach_vm_protect(mach_task_self_, pg3, en3 - pg3, 0, 1 | 2 | 0x10);
+			if (kr3 == 0) {
+				void *o3 = *(void **)(uintptr_t)g3;
+				g_unfair_orig = (void (*)(void *, unsigned long))o3;
+				*(void **)(uintptr_t)g3 = (void *)&unfair_lock_wrap;
+				mach_vm_protect(mach_task_self_, pg3, en3 - pg3, 0, 1 | 4);
+				put(2, "NEZHA UNFAIR: patched got=");
+				puth(g3);
+				put(2, " orig=");
+				puth((unsigned long long)(uintptr_t)o3);
+				put(2, "\n");
+			} else {
+				put(2, "NEZHA UNFAIR: vm_protect failed kr=");
+				puth((unsigned long long)kr3);
 				put(2, "\n");
 			}
 		}
