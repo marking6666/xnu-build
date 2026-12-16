@@ -890,3 +890,10 @@ SpringBoard 栈还是同一个 `CoreServices +0xc84fc` 等 lsd 回话。
 - 下一步：看 libsystem_pthread 的 workqueue 线程醒了之后做什么（比如 workq_kernreturn
   返回值/pp 是否正确、有没有调 workq_cb）。
 - 现场：pinned pack pack-sb82.img；boot 镜像 loader-boot-wlevent.img（0349 kernel）。
+## 41. 2026-12-17 凌晨 5：想从 dyld shared cache 查 libsystem_pthread 的符号，工具上卡住了
+- 目标：在 libsystem_pthread 里定位 workqueue 线程的入口（wake 之后调 workq_cb 的那段）。
+- dyld_shared_cache_arm64.symbols 是空文件（0 行），没有现成符号索引。
+- 写了个基于导出 trie 的扫描脚本（search_pthread_exports.py），全量扫 44 个 subcache 太慢（>5 分钟没出结果），放弃。
+- 下次可试的更快路子：运行时在 shim 里用 _dyld_get_image_header/name 拿 libsystem_pthread 的 base，
+  再 dlsym 试探 _pthread_workqueue_setup/_pthread_wqthread 等名字是否存在，按偏移反查。
+- 现场：无变化（pinned pack sb82，boot loader-boot-wlevent.img / 0349 kernel）。
