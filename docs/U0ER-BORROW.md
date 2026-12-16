@@ -653,6 +653,30 @@ SpringBoard 栈还是同一个 `CoreServices +0xc84fc` 等 lsd 回话。
   这条路走不通。
 - 现场：pinned pack `pack-sb72.img`。
 
+## 30. 2026-12-16 晚上 6：内部符号 dlsym 拿不到（全 0）
+
+- 加了一组内部符号探测（sb73），在 lsd/SpringBoard 里 dlsym：
+  ```
+  _dispatch_event_loop_merge 0
+  _dispatch_workloop_worker_thread 0
+  _dispatch_wlh_worker_thread 0
+  _dispatch_root_queue_drain 0
+  _dispatch_kevent_workloop_poke 0
+  _dispatch_queue_wakeup 0
+  _dispatch_lane_drain 0
+  _dispatch_root_queue_poke_and_wakeup 0
+  _dispatch_root_queue_poke 0
+  _dispatch_wlh_worker_thread_init 0
+  _dispatch_adopt_wlh 0
+  _dispatch_queue_push_queue 0
+  _dispatch_kevent_worker_thread 0
+  _dispatch_worker_thread2 0
+  ```
+  → 14 个内部函数全部拿不到地址。想按名字调用/包装 poke、drain、merge 这条路走不通。
+- 下一步可换：按偏移/vtable 找——global root queue 的 vtable（word0）里应该有 push/wakeup 指针，
+  可 dump 它、或从已导出的 dispatch_sync（libdispatch+0x71a00）附近反查内部函数地址再挂钩。
+- 现场：pinned pack `pack-sb73.img`。
+
 ## 29. 2026-12-16 晚上 5：poke → threadreq → wake 都发生了，但 block 还是不跑
 
 - 读 libdispatch 源码得到的路径：
