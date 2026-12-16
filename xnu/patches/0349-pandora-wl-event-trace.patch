@@ -1,0 +1,26 @@
+WORKQ: trace the thread-request kevent fields delivered to userspace (patch 0349).
+
+--- a/bsd/kern/kern_event.c
++++ b/bsd/kern/kern_event.c
+@@ -2762,6 +2762,21 @@
+ 		knote_fill_kevent(kn, kev, 0);
+ 		kev->fflags = kn->kn_sfflags;
+ 		rc |= FILTER_ACTIVE;
++		{
++			static unsigned int sweet_wle;
++			proc_t sp = kqwl->kqwl_p;
++			if (sp && sweet_wle < 256 && (strcmp(sp->p_comm, "lsd") == 0 || strcmp(sp->p_comm, "SpringBoard") == 0)) {
++				sweet_wle++;
++				printf("SWEET WL: event n=%u pid=%d comm=%s udata=%p fflags=%x flags=%x data=%lld extval=%llx extmask=%llx\n",
++				    sweet_wle, proc_getpid(sp), sp->p_comm,
++				    (void *)(uintptr_t)kev->udata,
++				    (unsigned)kev->fflags, (unsigned)kev->flags,
++				    (long long)kev->data,
++				    (unsigned long long)kev->ext[EV_EXTIDX_WL_VALUE],
++				    (unsigned long long)kev->ext[EV_EXTIDX_WL_MASK]);
++			}
++		}
++
+ 	}
+ 
+ 	kqunlock(kqwl);
