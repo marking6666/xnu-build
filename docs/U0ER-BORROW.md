@@ -874,3 +874,19 @@ SpringBoard 栈还是同一个 `CoreServices +0xc84fc` 等 lsd 回话。
 - 下一步：既然 drain_one 数据看起来没问题，那要看 _dispatch_worker_thread2 到底有没有被调用
   （比如 pending 是否被 dec 回 0）……需要在 woken worker 醒来后某个时刻再读一次 gq 的 w14。
 - 现场：pinned pack pack-sb80.img；boot 镜像 loader-boot-wlevent.img（0349 kernel）。
+## 40. 2026-12-17 凌晨 4：pending 不降，18 个 root queue 里只有 gq 是 1 —— worker 回调根本没跑
+- sb81：poke 之后 sleep 2 秒再读 gq：efore=1 after=1（dgq_pending 没变），
+  head 与之前 dump 相同（没被 pop），tail 往后挪了（pendreset 那第二个项入队）。
+- sb82：把 _dispatch_root_queues[18] 全部扫一遍 dgq_pending：
+  `
+  idx0..8 = 0, idx9 = 1 (gq), idx10..17 = 0
+  `
+  没有任何别的 root queue 被 dec（也没有 -1）。
+- ⇒ _dispatch_worker_thread2 这一次调用**根本没发生**：
+  内核 trace 显示 threadreq_initiate/threadreq_new/thread_wakeup 都走了，
+  但被唤醒的线程没有执行 libdispatch 的 workq 回调（否则 dgq_pending 会 0→-1 或 1→0）。
+- 所以断点在 libsystem_pthread 这一层：内核把工作队列线程唤醒后，那个线程的
+  workqueue 循环没有调到 workq_cb(pp)（_dispatch_worker_thread2）。
+- 下一步：看 libsystem_pthread 的 workqueue 线程醒了之后做什么（比如 workq_kernreturn
+  返回值/pp 是否正确、有没有调 workq_cb）。
+- 现场：pinned pack pack-sb82.img；boot 镜像 loader-boot-wlevent.img（0349 kernel）。
