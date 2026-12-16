@@ -1,0 +1,43 @@
+WORKQ: trace workloop owner in filt_wlprocess/filt_wlattach for lsd and SpringBoard (patch 0348).
+
+--- a/bsd/kern/kern_event.c
++++ b/bsd/kern/kern_event.c
+@@ -2350,6 +2350,18 @@
+ static int
+ filt_wlattach(struct knote *kn, struct kevent_qos_s *kev)
+ {
++	{
++		static unsigned int sweet_wla;
++		struct kqworkloop *wlp = (struct kqworkloop *)knote_get_kq(kn);
++		proc_t sp = wlp->kqwl_p;
++		if (sp && sweet_wla < 256 && (strcmp(sp->p_comm, "lsd") == 0 || strcmp(sp->p_comm, "SpringBoard") == 0)) {
++			sweet_wla++;
++			printf("SWEET WL: attach n=%u pid=%d comm=%s owner=%p fflags=%x\n",
++			    sweet_wla, proc_getpid(sp), sp->p_comm,
++			    (void *)wlp->kqwl_owner, (unsigned)kn->kn_sfflags);
++		}
++	}
++
+ 	struct kqueue *kq = knote_get_kq(kn);
+ 	struct kqworkloop *kqwl = (struct kqworkloop *)kq;
+ 	int error = 0, result = 0;
+@@ -2728,6 +2740,19 @@
+ 	assert(kn->kn_sfflags & NOTE_WL_THREAD_REQUEST);
+ 
+ 	kqlock(kqwl);
++
++	{
++		static unsigned int sweet_wlp;
++		proc_t sp = kqwl->kqwl_p;
++		if (sp && sweet_wlp < 256 && (strcmp(sp->p_comm, "lsd") == 0 || strcmp(sp->p_comm, "SpringBoard") == 0)) {
++			sweet_wlp++;
++			printf("SWEET WL: process n=%u pid=%d comm=%s owner=%p qosis=%d wakeqos=%d\n",
++			    sweet_wlp, proc_getpid(sp), sp->p_comm,
++			    (void *)kqwl->kqwl_owner,
++			    (int)kqwl->kqwl_request.tr_kq_qos_index,
++			    (int)kqwl->kqwl_wakeup_qos);
++		}
++	}
+ 
+ 	if (kqwl->kqwl_owner) {
+ 		/*
