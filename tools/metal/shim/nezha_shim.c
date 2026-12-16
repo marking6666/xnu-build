@@ -330,6 +330,25 @@ static void runtime_async_test(void)
 	af(gq, (void *)0x5678, lsd_async_cb);
 	put(2, "NEZHA RTASYNC: queued\n");
 	{
+		volatile unsigned long long *gw = (volatile unsigned long long *)(uintptr_t)gq;
+		int k;
+		put(2, "NEZHA RTASYNC: gq words=");
+		for (k = 0; k < 16; k++) {
+			puth(gw[k]);
+			put(2, ",");
+		}
+		put(2, "\n");
+	}
+	{
+		typedef void (*poke_t)(void *, int, int);
+		poke_t poke = (poke_t)dlsym((void *)-2, "_dispatch_root_queue_poke_and_wakeup");
+		put(2, "NEZHA RTASYNC: poke=");
+		puth((unsigned long long)(uintptr_t)poke);
+		put(2, "\n");
+		if (poke)
+			poke(gq, 1, 0);
+	}
+	{
 		typedef void *(*qc_t)(const char *, void *);
 		qc_t qc = (qc_t)dlsym((void *)-2, "dispatch_queue_create");
 		if (qc) {
