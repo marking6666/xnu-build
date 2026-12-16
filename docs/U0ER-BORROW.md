@@ -677,6 +677,24 @@ SpringBoard 栈还是同一个 `CoreServices +0xc84fc` 等 lsd 回话。
   可 dump 它、或从已导出的 dispatch_sync（libdispatch+0x71a00）附近反查内部函数地址再挂钩。
 - 现场：pinned pack `pack-sb73.img`。
 
+## 31. 2026-12-16 晚上 7：global queue 的 vtable 函数指针
+
+- dump global queue 的 word0 指向的 vtable（sb74，lsd，slide 0x3da48000）前 16 个 64 位字：
+  里面有几个指向 libdispatch 的函数指针，换算成 libdispatch 偏移（canonical - slide → dsc）：
+  ```
+  +0x70e48  (stub: adrp x16; ldr x16,[x16,#0x798]; br x16)
+  +0x70e78  (stub)
+  +0x70e6c  (stub)
+  +0x63254  (代码)
+  +0x63228  (代码，旁边字符串 "BUG IN LIBDISPATCH: do_invoke called")
+  +0x63290  (代码)
+  ```
+  其余项是数据指针：0x1e1d37aa0、0x1e1d371d8（libsystem_platform 方向的 stub 表/数据）。
+- 也就是说 root queue 的 vtable 里有可直接改的 push/wakeup/invoke 函数指针，下一步可以：
+  反汇编 +0x63228/+0x63254/+0x63290 确认哪个是 dx_push / dx_wakeup，
+  然后把它改成指向 shim 的 wrapper（vm_protect COW 改 vtable 数据页）来抓 root queue 的 push 调用。
+- 现场：pinned pack `pack-sb74.img`。
+
 ## 29. 2026-12-16 晚上 5：poke → threadreq → wake 都发生了，但 block 还是不跑
 
 - 读 libdispatch 源码得到的路径：
