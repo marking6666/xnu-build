@@ -534,3 +534,26 @@ SpringBoard 栈还是同一个 `CoreServices +0xc84fc` 等 lsd 回话。
 - 下一步：确认 os_unfair_lock 字里的 owner 编码（或其是否为线程 tid），把 owner 对到具体线程；
   看那个线程在干什么（很可能卡在 XPC/mach_msg）。
 - 现场：pinned pack `pack-sb54.img`。
+
+## 23. 2026-12-16 晚上：token↔tid 对上了；一条 XPC 死等
+
+- 日志多线程写会交错，改成单次 write 的 snprintf 行（sb57）；并且只记录
+  “首次出现的线程 token” 与 “val != 0 的调用”（sb58），得到 token↔tid 对照：
+  - SpringBoard：0x103→tid 267（主线程）、0xd03→407、0x2103→479、0x2303→480、
+    0x3f03→481、0x2907→482、0x6103→1179、0x5b0f→1184、0x4d0f→1185、0x2f0b→1188、0xbc03→1189
+  - lsd：0x103→555、0xd03→575
+- 597 条记录里只有 **1 条 val != tok**（跨线程等待）：
+  ```
+  SpringBoard lock=0x1f45c24b8  val=0xd03  tok=0x5b0f  tid=1184
+  ```
+  即 **tid 1184 在等 tid 407 持有的锁**。
+- tid 407（hint 2 = mach_msg）的栈（canonical）：
+  libsystem_kernel → libdispatch +0x6a308/… → libxpc +0xe0ec → Foundation +0x9a224/+0x33cb0/+0x326e0
+  → CoreServices +0x257c4/+0xb58e4 → +0x77bc/+0x3c2bc → FrontBoard +0x528bc → …
+  → 说明 **407 拿着那把锁，正等一个 XPC 回包（mach_msg）**。
+- 主线程 267 仍是 hint 10（ulock）。13 个线程里其余都在 hint 2（正常 mach_msg）。
+- 推断：SpringBoard 这条链最终在等某个服务回 XPC（很可能是 lsd），而 lsd 自己卡在
+  lsd.database 队列 / dispatch 死等上——整条死链要回到 lsd。
+- 小插曲：机器上多了一个 emulator-5554，`adb get-serialno` 会报多设备，脚本要设
+  `ANDROID_SERIAL=525af38c` 才选得对；`rewrite_pack.ps1`/`wait_and_pull.ps1` 同理。
+- 现场：pinned pack `pack-sb58.img`。
