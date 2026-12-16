@@ -580,3 +580,24 @@ SpringBoard 栈还是同一个 `CoreServices +0xc84fc` 等 lsd 回话。
     读值 0x1df2cd8bc = libdispatch+0x718bc = **dispatch_semaphore_wait**；
   - tid 1010（hint 10）：另一条 dispatch 等待（libdispatch+0x684a0 ← CoreServices+0x136bfc）。
 - 现场：pinned pack `pack-sb64.img`；boot 镜像 `loader-boot-workq2.img`。
+
+## 25. 2026-12-16 晚上：async 只对私有队列 inline 生效；SpringBoard 换了个新等法
+
+- 把 `dispatch_semaphore_wait`（CoreServices GOT 0x1dac9be78 → libdispatch+0x718bc）也包了
+  （sb65）：记录 sem 指针与 timeout；timeout 为 forever 时改成 0（非阻塞）试一次并返回。
+  日志里 forever 的等待非阻塞返回都是 0（sem 已可用），没见异常。
+- sb66 在 runtime_async_test 里**多测了一个新建私有串行队列**：
+  `dispatch_queue_create("nezha.test.q", NULL)` → `dispatch_async_f(pq, 0x9abc, cb)`。
+  - 结果：`asyncf ran ctx=0x9abc` **出现了**（lsd 13.199、SpringBoard 19.171）；
+    全局队列那个 ctx=0x5678 仍然是 0 次。
+  - 说明：**私有串行队列的 dispatch_async 能跑（libdispatch 的 inline 快路直接在本线程执行）**，
+    而要走 worker 的全局队列 push 永远不执行。
+- 这一 boot 行为也变了（lsd 只有 87 次 dispatch 调用，日志总量从 3.7MB 降到 410KB），
+  且 **SpringBoard 主线程不再在 ulock 上**（hint 2 mach_msg）：
+  主线程现在停在一条 **XPC 等待**里：
+  libsystem_kernel(mach_msg) → libdispatch → libxpc +0xe0ec → **CoreMedia +0xf3934**
+  → MediaExperience +0x1e724 → SpringBoard +0x1250a4（SpringBoard 9 线程，无崩溃）。
+  framebuffer swap 8 次（到 19.5 秒为止停）。lsd 在 134.117 秒又动了 3 次（MC migration check queue）。
+- 也就是说：前面 dispatch_once 里那把锁已经过了；现在挡在 MediaExperience 的 XPC 上。
+  整个系统的 XPC 服务端处理要靠 GCD 异步——这正好是「worker 不干活」那一块。
+- 现场：pinned pack `pack-sb66.img`。
