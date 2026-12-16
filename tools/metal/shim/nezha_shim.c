@@ -301,6 +301,23 @@ static const char *(*g_q_label)(void *);
 static void lsd_async_cb(void *ctx);
 static unsigned long long lock_self_tid(void);
 
+static void (*g_gpush_orig)(void *, void *, unsigned int);
+static int g_gpush_n;
+static void gpush_wrap(void *dq, void *dou, unsigned int qos)
+{
+	char b[160];
+	int n;
+	if (g_gpush_n < 50) {
+		g_gpush_n++;
+		n = snprintf(b, sizeof(b), "NEZHA GPUSH: dq=%llx dou=%llx qos=%u\n",
+			     (unsigned long long)(uintptr_t)dq,
+			     (unsigned long long)(uintptr_t)dou, qos);
+		if (n > 0 && n < (int)sizeof(b))
+			write(2, b, (size_t)n);
+	}
+	g_gpush_orig(dq, dou, qos);
+}
+
 /* Fire one dispatch_async_f at a real runtime moment (not inside the dyld constructor)
  * to check whether GCD async work ever executes. */
 static void runtime_async_test(void)
@@ -327,6 +344,27 @@ static void runtime_async_test(void)
 	put(2, "NEZHA RTASYNC: gq=");
 	puth((unsigned long long)(uintptr_t)gq);
 	put(2, "\n");
+	{
+		unsigned long long vt = *(volatile unsigned long long *)(uintptr_t)gq;
+		unsigned long long pg = vt & ~0x3FFFULL;
+		unsigned long long en = (vt + 16 * 8 + 0x3FFFULL) & ~0x3FFFULL;
+		int kr = mach_vm_protect(mach_task_self_, pg, en - pg, 0, 1 | 2 | 0x10);
+		if (kr == 0) {
+			void *o = *(void **)(uintptr_t)(vt + 11 * 8);
+			g_gpush_orig = (void (*)(void *, void *, unsigned int))o;
+			*(void **)(uintptr_t)(vt + 11 * 8) = (void *)&gpush_wrap;
+			mach_vm_protect(mach_task_self_, pg, en - pg, 0, 1 | 4);
+			put(2, "NEZHA GPUSH: patched vt=");
+			puth(vt);
+			put(2, " orig=");
+			puth((unsigned long long)(uintptr_t)o);
+			put(2, "\n");
+		} else {
+			put(2, "NEZHA GPUSH: protect failed ");
+			puth((unsigned long long)kr);
+			put(2, "\n");
+		}
+	}
 	af(gq, (void *)0x5678, lsd_async_cb);
 	put(2, "NEZHA RTASYNC: queued\n");
 	{
