@@ -744,6 +744,30 @@ SpringBoard 栈还是同一个 `CoreServices +0xc84fc` 等 lsd 回话。
   看 worker 是否终于来 drain。
 - 现场：pinned pack `pack-sb78.img`。
 
+## 35. 2026-12-16 晚上 11：直接调 poke 也没用——worker 醒了又回内核，不 drain
+
+- sb79：清掉 `dq+0x70`（dgq_pending）后，直接调用
+  `libdispatch base + 0x4494c`（`_dispatch_root_queue_poke_and_wakeup`）。
+  - base 用 `orig(dq_push stub libdispatch+0x70e6c) - 0x70e6c` 算出来。
+  - 调用成功（`NEZHA DIRECTPOKE: called`），没有崩溃。
+  - 但 `ASYNCRAN ctx=0x5678 / 0x7777` 仍然 **0 次**（只有私有串行队列 0x9abc 跑了）。
+- 对齐 kernel trace（log-directpoke，lsd）：
+  ```
+  13.217 kevent_id n=50 flags=403          ← direct poke 的 kevent
+  13.217 threadreq_initiate n=27 qos=4
+  13.217 threadreq_new n=27 qos=4 flags=1
+  13.217 thread_wakeup n=26 uth=0xfffffff5704bde10
+  13.219 workq_kernreturn n=38 opt=256     ← 2ms 后线程又回内核
+  ```
+  → **poke、内核准入 thread request、唤醒线程都正常**；
+  被唤醒的 worker 大约 2ms 后就回内核（opt=256），期间没有把 root queue 的项取走。
+  （uth 一直是同一个 `0xfffffff5704bde10`。）
+- 解释：worker 醒来后的用户态代码（workloop worker 的 drain）没有取到/没有处理
+  root queue dq_items 里的项。问题在唤醒之后的那一小段用户态逻辑。
+- 下一步：想办法抓“被唤醒线程在回内核前执行了什么”——比如在 kernel trace 里记录
+  唤醒时给用户态返回的 workloop event 字段，或者跟这个 uth 对应的 tid 的 pc/栈。
+- 现场：pinned pack `pack-sb79.img`。
+
 ## 29. 2026-12-16 晚上 5：poke → threadreq → wake 都发生了，但 block 还是不跑
 
 - 读 libdispatch 源码得到的路径：
