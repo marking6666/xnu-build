@@ -836,3 +836,20 @@ SpringBoard 栈还是同一个 `CoreServices +0xc84fc` 等 lsd 回话。
   worker 醒来仍然没有 drain。后面得看 libdispatch 用户态 merge 那一段
   （它拿到的 event 字段 / ddi_stashed_dou 有没有被设上）。
 - 现场：boot 镜像 loader-boot-wlowner.img（0348 kernel）；pinned pack pack-sb79.img。
+## 38. 2026-12-17 凌晨 2：workloop 事件字段正常；全局队列走的是 addthreads 路径（不走这个 filt）
+
+- 新内核补丁  349-pandora-wl-event-trace.patch（CI run 49802302366 成功；中途把卡住的 turnip run 49797409537 cancel 掉腾出 runner）。
+- 在 ilt_wlprocess 里 knote_fill_kevent 之后打印 event 字段（前 256 条，lsd+SpringBoard）：
+  `
+  SWEET WL: event n=1 pid=26 comm=SpringBoard udata=0x280ba4000 fflags=111 flags=25 data=0
+      extval=1ffea400000001 extmask=3700000001
+  `
+  - fflags=0x111（NOTE_WL_THREAD_REQUEST 等）、flags=0x25（EV_ADD|EV_ENABLE|EV_CLEAR）、
+    extval=dq_state、extmask=0x3700000001 —— 字段看起来正常；
+  - 200 条 SpringBoard + 56 条 lsd。
+- 但对这次 boot 的 gq（ x1e76bc5c0）做 udata 匹配：**0 条** ——
+  全局 root queue 的唤醒不走 workloop filt，而是 _dispatch_root_queue_poke_slow 里的
+  pthread workqueue addthreads 路径（workq_cb = _dispatch_worker_thread2），
+  所以这里看不到它的 event。
+- 下一步：盯 _dispatch_worker_thread2 → _dispatch_root_queue_drain 这条（global root queue 的 worker callback）。
+- 现场：boot 镜像 loader-boot-wlevent.img（0349 kernel）；pinned pack pack-sb79.img。
