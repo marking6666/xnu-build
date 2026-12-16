@@ -20,10 +20,10 @@ WORKQ: trace the return/upcall of woken workqueue threads (patch 0351).
  	if (((thread_get_tag(th) & THREAD_TAG_WORKQUEUE) == 0) ||
  	    (uth->uu_workq_flags & UT_WORKQ_DYING)) {
  		return EINVAL;
-@@ -3378,6 +3389,15 @@
- 			}
- 		}
+@@ -3380,6 +3391,15 @@
  		error = pthread_functions->workq_handle_stack_events(p, th,
+ 		    get_task_map(proc_task(p)), uth->uu_workq_stackaddr,
+ 		    uth->uu_workq_thport, eventlist, nevents, upcall_flags);
 +		{
 +			static unsigned int sweet_wq3u;
 +			if (sweet_wq3u < 400 && (strcmp(p->p_comm, "lsd") == 0 || strcmp(p->p_comm, "SpringBoard") == 0)) {
@@ -33,9 +33,9 @@ WORKQ: trace the return/upcall of woken workqueue threads (patch 0351).
 +				    (void *)kqr, (int)thread_tid(th));
 +			}
 +		}
- 		    get_task_map(proc_task(p)), uth->uu_workq_stackaddr,
- 		    uth->uu_workq_thport, eventlist, nevents, upcall_flags);
  		if (error) {
+ 			assert(uth->uu_kqr_bound == kqr);
+ 			return error;
 @@ -4208,6 +4228,16 @@
  		 */
  		wq->wq_creator = uth = workq_pop_idle_thread(wq, UT_WORKQ_OVERCOMMIT,
