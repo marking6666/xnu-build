@@ -470,6 +470,32 @@ static void runtime_async_test(void)
 		put(2, "\n");
 		poke2(gq, 1, 0);
 		put(2, "NEZHA DIRECTPOKE: called\n");
+		{
+			extern unsigned int sleep(unsigned int);
+			volatile unsigned long long *gw4 = (volatile unsigned long long *)(uintptr_t)gq;
+			unsigned long long p0 = gw4[14];
+			sleep(2);
+			put(2, "NEZHA PENDLATER: before=");
+			puth(p0);
+			put(2, " after=");
+			puth(gw4[14]);
+			put(2, " head=");
+			puth(gw4[13]);
+			put(2, " tail=");
+			puth(gw4[6]);
+			put(2, "\n");
+		}
+		{
+			volatile unsigned char *rb = (volatile unsigned char *)gq - 9 * 0x80;
+			int i2;
+			put(2, "NEZHA RQPEND:");
+			for (i2 = 0; i2 < 18; i2++) {
+				volatile unsigned int *pp2 = (volatile unsigned int *)(rb + i2 * 0x80 + 0x70);
+				put(2, " ");
+				puth((unsigned long long)*pp2);
+			}
+			put(2, "\n");
+		}
 	}
 	{
 		typedef void (*poke_t)(void *, int, int);
