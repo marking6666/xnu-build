@@ -909,3 +909,10 @@ o adb：db devices/astboot devices 都空，PnP 里也没有
   QCOM/Android/XNU 设备，没有 COM 口；等过几分钟也不回来。设备应该是关机/被拔了。
 - 所以 sb83 没写进设备、没上机。等设备回来后再写 pack、boot、取 log。
 - 现场：pack-sb83.img 已生成（未写入设备）；设备上次使用的 pack 是 sb82。
+## 43. 2026-12-17 凌晨 7：设备仍不在；符号扫描修了 bug 但 libsystem_pthread 导出为 0
+- adb/fastboot 仍然空（又一次 PnP 全表检查，没有手机类设备）。
+- 上一轮的 export 扫描脚本有 bug（解析完一个 Mach-O 头后忘了 pos += 4，死循环），已修。
+- 修好后重跑：找到 /usr/lib/system/libsystem_pthread.dylib，但它的导出 trie 解析出 **0 个符号**
+  （split cache 里这个镜像可能只是子缓存 stub / 导出来自主缓存索引）——离线查符号这条路暂时不通。
+- 设备回来后仍按原计划用 sb83 的运行时 dlsym 探针（NEZHA PDSYM: / NEZHA PIMG:）。
+- 现场无变化：pack-sb83.img（未写入），设备里上次 sb82。
