@@ -916,3 +916,24 @@ o adb：db devices/astboot devices 都空，PnP 里也没有
   （split cache 里这个镜像可能只是子缓存 stub / 导出来自主缓存索引）——离线查符号这条路暂时不通。
 - 设备回来后仍按原计划用 sb83 的运行时 dlsym 探针（NEZHA PDSYM: / NEZHA PIMG:）。
 - 现场无变化：pack-sb83.img（未写入），设备里上次 sb82。
+## 44. 2026-12-17 凌晨 8：拿到 libpthread 源码，对上 trace 里的 opt 数值
+
+- 设备仍然不在（adb/fastboot 空）。
+- 从 apple-oss-distributions/libpthread 的 src/pthread.c 读到 workqueue 线程入口 _pthread_wqthread：
+  - lags & WQ_FLAG_THREAD_WORKLOOP → 调 __libdispatch_workloopfunction(kqidptr,&arg,&nevents)
+    然后 __workq_kernreturn(WQOPS_THREAD_WORKLOOP_RETURN=0x100, ...)；
+  - lags & WQ_FLAG_THREAD_KEVENT → kevent 回调，然后 WQOPS_THREAD_KEVENT_RETURN=0x40；
+  - 否则 → __libdispatch_workerfunction(workq_function2_arg)（就是 workq_cb =
+    _dispatch_worker_thread2）然后 __workq_kernreturn(WQOPS_THREAD_RETURN=0x4, NULL,0,0)。
+  - pthread_workqueue_setup(cfg) 通过 WQOPS_SETUP_DISPATCH=0x400 注册三个回调并置
+    __workq_newapi=true；_pthread_workqueue_addthreads 用 WQOPS_QUEUE_REQTHREADS=0x20。
+- 对回之前的 trace（log-directpoke，13.217 我们 DIRECTPOKE 后）：
+  - workq_kernreturn n=37 opt=32 arg2=1 arg3=67111167 = **WQOPS_QUEUE_REQTHREADS**（我们的 addthreads 调用）
+  - 跟着 threadreq_initiate(n=27 qos=4)→threadreq_new→thread_wakeup
+  - 13.219 workq_kernreturn n=38 opt=256 = **WQOPS_THREAD_WORKLOOP_RETURN** → 被唤醒的线程走的是
+    **workloop 分支**（调 __libdispatch_workloopfunction），不是普通 workqueue 分支
+    （那个停回内核应该 opt=4）。
+  - 说明：addthreads 之后被唤醒的线程，表现出来像 workloop servicer，而没走
+    _dispatch_worker_thread2 的 workqueue 回调 —— 跟 dgq_pending 不降的观测一致。
+- 下一步（设备回来后）：用 sb83 的 dlsym 探针确认真实 libsystem_pthread 里这些符号/偏移，
+  以及在 workloop 分支上加观察（谁在当 wlh servicer）。
