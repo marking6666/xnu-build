@@ -722,6 +722,28 @@ SpringBoard 栈还是同一个 `CoreServices +0xc84fc` 等 lsd 回话。
   需要靠 vtable/push 函数体的偏移去反查 poke 的地址再挂钩，或者从 kernel 侧继续。
 - 现场：pinned pack `pack-sb76.img`。
 
+## 34. 2026-12-16 晚上 10：顺着 dq_push 找到 root queue push 的真实函数和 dgq_pending
+
+- 在 shim 里把 slot 11（dq_push）指向的 stub 做 adrp/ldr GOT 解码，得到真实函数地址（sb77）：
+  - stub: `libdispatch+0x70e6c`（runtime 0x1aeabce6c）
+  - GOT 值: canonical `libdispatch+0x449dc` = **`_dispatch_root_queue_push`**（runtime 0x1aea909dc）
+- 反汇编 `libdispatch+0x449dc`：
+  - 0x44b10 处 `b libdispatch+0x4494c`（参数 dq,1,0）→ **`_dispatch_root_queue_poke_and_wakeup`**
+  - 0x4494c 起：先按 `do_type` 判断 root queue 类型（0x5911 / 0x5311），
+    然后对 **`[dq + 0x70]`（dgq_pending）做 CAS**：`new = old ?: n`；
+    **old > 0 直接 return（不 poke）**；old==0 才跳 `libdispatch+0x446e0`（poke slow），
+    里面会调 `libdispatch+0x720e4`（pthread workqueue addthreads 方向）和 `+0x70350`。
+  - 也就是说 **`dq+0x70` 是 dgq_pending**（gq words dump 里 w14=0x70/8=14，值=1）。
+- 实验（sb78）：把 gq 的 w14（dgq_pending）清 0，然后 `af(gq, 0x7777)` 再发一次：
+  - old = 1（确认之前就是 1）
+  - 但 `ASYNCRAN ctx=7777` **没跑**——因为 dq_items 链表非空（第一项 0x5678 还排着），
+    `push_inline` 不会再次 poke（只在空→非空时 poke）。
+  - 所以这个实验还没真正验证 "pending 清了再 poke 一次会不会 drain"。
+- 下一步：直接调用 poke 函数（运行期地址 = libdispatch base + 0x4494c，
+  base 可用 `_dyld_get_image_header("libdispatch")` 算），pending 清零后显式 poke 一次，
+  看 worker 是否终于来 drain。
+- 现场：pinned pack `pack-sb78.img`。
+
 ## 29. 2026-12-16 晚上 5：poke → threadreq → wake 都发生了，但 block 还是不跑
 
 - 读 libdispatch 源码得到的路径：
