@@ -298,6 +298,35 @@ static void (*g_lsd_orig3)(void *, void *);
 static int g_lsd_count;
 static const char *(*g_q_label)(void *);
 
+static void lsd_async_cb(void *ctx);
+
+/* Fire one dispatch_async_f at a real runtime moment (not inside the dyld constructor)
+ * to check whether GCD async work ever executes. */
+static void runtime_async_test(void)
+{
+	typedef void *(*ggq_t)(long, unsigned long);
+	typedef void (*async_f_t)(void *, void *, void (*)(void *));
+	static int done;
+	void *gq;
+	ggq_t ggq;
+	async_f_t af;
+	if (done)
+		return;
+	done = 1;
+	ggq = (ggq_t)dlsym((void *)-2, "dispatch_get_global_queue");
+	af = (async_f_t)dlsym((void *)-2, "dispatch_async_f");
+	if (!ggq || !af) {
+		put(2, "NEZHA RTASYNC: no symbols\n");
+		return;
+	}
+	gq = ggq(0, 0);
+	put(2, "NEZHA RTASYNC: gq=");
+	puth((unsigned long long)(uintptr_t)gq);
+	put(2, "\n");
+	af(gq, (void *)0x5678, lsd_async_cb);
+	put(2, "NEZHA RTASYNC: queued\n");
+}
+
 static void lsd_sync_common(void *q, void *blk, void (*orig)(void *, void *), int tag)
 {
 	int idx = g_lsd_count++;
@@ -309,23 +338,18 @@ static void lsd_sync_common(void *q, void *blk, void (*orig)(void *, void *), in
 		g_q_label = (const char *(*)(void *))dlsym((void *)-2, "dispatch_queue_get_label");
 	if (g_q_label)
 		lb = g_q_label(q);
-	if (idx < 1000) {
-		put(2, "NEZHA LSDSYNC: call ");
-		puth((unsigned long long)idx);
-		put(2, " q=");
-		puth((unsigned long long)(uintptr_t)q);
-		put(2, " blk=");
-		puth((unsigned long long)(uintptr_t)blk);
-		put(2, " inv=");
-		puth(inv);
-		put(2, " tag=");
-		puth((unsigned long long)tag);
-		if (lb) {
-			put(2, " label=");
-			put(2, lb);
-		}
+	if (idx < 20000) {
+		char b2[256];
+		int n2 = snprintf(b2, sizeof(b2),
+				  "NEZHA LSDSYNC: call %d tag=%d q=%llx blk=%llx inv=%llx label=%s\n",
+				  idx, tag, (unsigned long long)(uintptr_t)q,
+				  (unsigned long long)(uintptr_t)blk, inv, lb ? lb : "?");
+		if (n2 > 0 && n2 < (int)sizeof(b2))
+			write(2, b2, (size_t)n2);
 	}
-	if (idx < 1000 && lb && (has_sub(lb, "launchservices.prefs") || has_sub(lb, "lsd.observers") ||
+	if (idx == 5)
+		runtime_async_test();
+	if (idx < 20000 && lb && (has_sub(lb, "launchservices.prefs") || has_sub(lb, "lsd.observers") ||
 				 has_sub(lb, "lsd.database"))) {
 		{
 			int k;
@@ -371,11 +395,49 @@ static void lsd_sync_common(void *q, void *blk, void (*orig)(void *, void *), in
 		put(2, "\n");
 		return;
 	}
-	orig(q, blk);
-	if (idx < 1000) {
-		put(2, "NEZHA LSDSYNC: done ");
+	/* lsd.database: the block does dispatch_assert_queue; fake the thread-local
+	 * current-queue fields ([tpidrro_el0+0xa0]=queue, +0xa8=0) around the inline call. */
+	if (lb && (has_sub(lb, "com.apple.lsd") || has_sub(lb, "com.apple.launchservices")) &&
+	    inv > 0x1000 &&
+	    (*(volatile unsigned long long *)((char *)q + 80) & 0xffff) != 1) {
+		unsigned long long base = 0;
+		volatile unsigned long long *tp;
+		unsigned long long save_a0, save_a8;
+		__asm__ volatile("mrs %0, tpidrro_el0" : "=r"(base));
+		put(2, "NEZHA LSDSYNC: inline-db idx=");
+		puth((unsigned long long)idx);
+		put(2, " base=");
+		puth(base);
+		put(2, "\n");
+		if (base) {
+			tp = (volatile unsigned long long *)(uintptr_t)base;
+			save_a0 = tp[0x14];
+			save_a8 = tp[0x15];
+			tp[0x14] = (unsigned long long)(uintptr_t)q;
+			tp[0x15] = 0;
+			{
+				/* dispatch_assert_queue_barrier() also wants the queue's
+				 * dq_state IN_BARRIER bit set for concurrent queues. */
+				volatile unsigned long long *st = (volatile unsigned long long *)q;
+				unsigned long long save_st = st[7];
+				st[7] = save_st | 0x0040000000000000ULL;
+				((void (*)(void *))(uintptr_t)inv)(blk);
+				st[7] = save_st;
+			}
+			tp[0x14] = save_a0;
+			tp[0x15] = save_a8;
+		}
+		put(2, "NEZHA LSDSYNC: inline-db-done idx=");
 		puth((unsigned long long)idx);
 		put(2, "\n");
+		return;
+	}
+	orig(q, blk);
+	if (idx < 20000) {
+		char b3[64];
+		int n3 = snprintf(b3, sizeof(b3), "NEZHA LSDSYNC: done %d\n", idx);
+		if (n3 > 0 && n3 < (int)sizeof(b3))
+			write(2, b3, (size_t)n3);
 	}
 }
 
@@ -598,6 +660,15 @@ static void lsd_probe(void)
 				puth(g2);
 				put(2, " val=");
 				puth(v2);
+				put(2, "\n");
+			}
+			{
+				unsigned long long s3 = 0x1dac9be78ULL + (unsigned long long)slide;
+				unsigned long long v3 = *(volatile unsigned long long *)(uintptr_t)s3;
+				put(2, "NEZHA SLOT3: at=");
+				puth(s3);
+				put(2, " val=");
+				puth(v3);
 				put(2, "\n");
 			}
 		}
