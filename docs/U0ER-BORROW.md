@@ -557,3 +557,26 @@ SpringBoard 栈还是同一个 `CoreServices +0xc84fc` 等 lsd 回话。
 - 小插曲：机器上多了一个 emulator-5554，`adb get-serialno` 会报多设备，脚本要设
   `ANDROID_SERIAL=525af38c` 才选得对；`rewrite_pack.ps1`/`wait_and_pull.ps1` 同理。
 - 现场：pinned pack `pack-sb58.img`。
+
+## 24. 2026-12-16 傍晚：inline 绕过打通 lsd.database（假线程帧），lsd 冲到 1.5 万次调用
+
+- 先验证：把 `dispatch_async_f` 的探针挪到运行期（lsd 第 5 次 dispatch_sync 时、
+  SpringBoard 第 5 次也一样），`NEZHA RTASYNC: queued` 之后仍 **0 次 `asyncf ran`**
+  → GCD 异步在运行期确实不执行（不只是 constructor 的问题）。
+- lsd.database 的 block 会做 `dispatch_assert_queue`；直接 inline 会 SIGTRAP
+  （libdispatch+0x3adf0 "Block was expected to execute on queue"）。
+  读 libdispatch 源码 `dispatch_assert_queue` 后按它检查的两处伪造：
+  - 线程 TSD `tpidrro_el0` 的 `+0xa0` 写成本队列指针、`+0xa8 = 0`（线程帧里当前队列）；
+  - 队列 `dq_state`（queue 偏移 0x38，即第 7 个 64 位字）临时置 `IN_BARRIER` 位
+    `0x0040000000000000`，因为 `dispatch_assert_queue_barrier` 对并发队列还会查这个位。
+  这样做之后 inline 不再 trap。
+- 然后把这条“假线程帧 inline”推广到所有 label 含 `com.apple.lsd` / `com.apple.launchservices`
+  且 `dq_width != 1`（并发）的队列：
+  - **lsd 的 dispatch 调用从 ~170 次冲到 15512 次**（日志单行化 + 上限 20000），没有崩溃，
+    直到 24.125 秒最后一条（call 15511 launchservices.defaults）才停；
+  - 帧缓冲 swap 从 18 次到 22 次，SpringBoard 仍未脱困（主线程 267 还是 hint 10）。
+- lsd 剩下的两个卡住线程：
+  - tid 622（hint 6）：在 CoreServices+0x83078 处调 stub 0x152e04 → GOT **0x1dac9be78**，
+    读值 0x1df2cd8bc = libdispatch+0x718bc = **dispatch_semaphore_wait**；
+  - tid 1010（hint 10）：另一条 dispatch 等待（libdispatch+0x684a0 ← CoreServices+0x136bfc）。
+- 现场：pinned pack `pack-sb64.img`；boot 镜像 `loader-boot-workq2.img`。
