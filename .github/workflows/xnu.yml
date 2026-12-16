@@ -64,9 +64,7 @@ jobs:
           # build.sh only checks that xcodes exists (Xcode is preinstalled); no bottle on macOS 14
           printf '#!/bin/sh\nexit 0\n' | sudo tee /usr/local/bin/xcodes >/dev/null
           sudo chmod +x /usr/local/bin/xcodes
-          printf '#!/bin/sh
-exit 0
-' | sudo tee /usr/local/bin/gum >/dev/null
+          printf '#!/bin/sh\nexit 0\n' | sudo tee /usr/local/bin/gum >/dev/null
           sudo chmod +x /usr/local/bin/gum
           sw_vers
           ls -d /Applications/Xcode*.app
