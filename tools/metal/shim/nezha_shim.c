@@ -299,6 +299,7 @@ static int g_lsd_count;
 static const char *(*g_q_label)(void *);
 
 static void lsd_async_cb(void *ctx);
+static unsigned long long lock_self_tid(void);
 
 /* Fire one dispatch_async_f at a real runtime moment (not inside the dyld constructor)
  * to check whether GCD async work ever executes. */
@@ -320,6 +321,9 @@ static void runtime_async_test(void)
 		return;
 	}
 	gq = ggq(0, 0);
+	put(2, "NEZHA RTASYNC: caller_tid=");
+	puth(lock_self_tid());
+	put(2, "\n");
 	put(2, "NEZHA RTASYNC: gq=");
 	puth((unsigned long long)(uintptr_t)gq);
 	put(2, "\n");
@@ -336,6 +340,21 @@ static void runtime_async_test(void)
 			if (pq) {
 				af(pq, (void *)0x9abc, lsd_async_cb);
 				put(2, "NEZHA RTASYNC: queued pq\n");
+			}
+		}
+		{
+			typedef void *(*qc_t)(const char *, void *);
+			qc_t qc2 = (qc_t)dlsym((void *)-2, "dispatch_queue_create");
+			void *casym = dlsym((void *)-2, "_dispatch_queue_attr_concurrent");
+			if (qc2 && casym) {
+				void *cq = qc2("nezha.test.cq", casym);
+				put(2, "NEZHA RTASYNC: cq=");
+				puth((unsigned long long)(uintptr_t)cq);
+				put(2, "\n");
+				if (cq) {
+					af(cq, (void *)0xdef0, lsd_async_cb);
+					put(2, "NEZHA RTASYNC: queued cq\n");
+				}
 			}
 		}
 	}
@@ -472,9 +491,11 @@ static void lsd_sync_wrap3(void *q, void *blk)
 
 static void lsd_async_cb(void *ctx)
 {
-	put(2, "NEZHA LSDSYNC: asyncf ran ctx=");
-	puth((unsigned long long)(uintptr_t)ctx);
-	put(2, "\n");
+	char b[128];
+	int n = snprintf(b, sizeof(b), "NEZHA ASYNCRAN: ctx=%llx tid=%llx\n",
+			 (unsigned long long)(uintptr_t)ctx, lock_self_tid());
+	if (n > 0 && n < (int)sizeof(b))
+		write(2, b, (size_t)n);
 }
 
 static void async_probe(void)
