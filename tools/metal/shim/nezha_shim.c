@@ -318,6 +318,22 @@ static void gpush_wrap(void *dq, void *dou, unsigned int qos)
 	g_gpush_orig(dq, dou, qos);
 }
 
+static void (*g_gwake_orig)(void *, unsigned int, unsigned int);
+static int g_gwake_n;
+static void gwake_wrap(void *dq, unsigned int qos, unsigned int flags)
+{
+	char b[160];
+	int n;
+	if (g_gwake_n < 50) {
+		g_gwake_n++;
+		n = snprintf(b, sizeof(b), "NEZHA GWAKE: dq=%llx qos=%u flags=%x\n",
+			     (unsigned long long)(uintptr_t)dq, qos, flags);
+		if (n > 0 && n < (int)sizeof(b))
+			write(2, b, (size_t)n);
+	}
+	g_gwake_orig(dq, qos, flags);
+}
+
 /* Fire one dispatch_async_f at a real runtime moment (not inside the dyld constructor)
  * to check whether GCD async work ever executes. */
 static void runtime_async_test(void)
@@ -353,6 +369,14 @@ static void runtime_async_test(void)
 			void *o = *(void **)(uintptr_t)(vt + 11 * 8);
 			g_gpush_orig = (void (*)(void *, void *, unsigned int))o;
 			*(void **)(uintptr_t)(vt + 11 * 8) = (void *)&gpush_wrap;
+			{
+				void *o10 = *(void **)(uintptr_t)(vt + 10 * 8);
+				g_gwake_orig = (void (*)(void *, unsigned int, unsigned int))o10;
+				*(void **)(uintptr_t)(vt + 10 * 8) = (void *)&gwake_wrap;
+				put(2, "NEZHA GWAKE: patched slot10 orig=");
+				puth((unsigned long long)(uintptr_t)o10);
+				put(2, "\n");
+			}
 			mach_vm_protect(mach_task_self_, pg, en - pg, 0, 1 | 4);
 			put(2, "NEZHA GPUSH: patched vt=");
 			puth(vt);
