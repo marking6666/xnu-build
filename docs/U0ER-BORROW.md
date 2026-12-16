@@ -897,3 +897,15 @@ SpringBoard 栈还是同一个 `CoreServices +0xc84fc` 等 lsd 回话。
 - 下次可试的更快路子：运行时在 shim 里用 _dyld_get_image_header/name 拿 libsystem_pthread 的 base，
   再 dlsym 试探 _pthread_workqueue_setup/_pthread_wqthread 等名字是否存在，按偏移反查。
 - 现场：无变化（pinned pack sb82，boot loader-boot-wlevent.img / 0349 kernel）。
+## 42. 2026-12-17 凌晨 6：编译好 pthread workqueue 符号探针，但设备从 USB 消失了
+- sb83 加了运行时探针：
+  - dlsym 试 _pthread_workqueue_setup / _pthread_workqueue_addthreads /
+    _pthread_workqueue_add_cooperativethreads / _pthread_wqthread /
+    _pthread_workqueue_thread / pthread_workqueue_setup / _pthread_start /
+    _pthread_workqueue_should_narrow / _pthread_workqueue_override_start_direct
+  - _dyld_image_count/_dyld_get_image_name 找 libsystem_pthread 并打印 base/slide
+- 但 rewrite_pack 报 
+o adb：db devices/astboot devices 都空，PnP 里也没有
+  QCOM/Android/XNU 设备，没有 COM 口；等过几分钟也不回来。设备应该是关机/被拔了。
+- 所以 sb83 没写进设备、没上机。等设备回来后再写 pack、boot、取 log。
+- 现场：pack-sb83.img 已生成（未写入设备）；设备上次使用的 pack 是 sb82。
