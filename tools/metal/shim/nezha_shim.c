@@ -523,6 +523,27 @@ static void lsd_probe(void)
 				put(2, "\n");
 			}
 		}
+		{
+			unsigned long long a = 0x186d88c6cULL + (unsigned long long)slide;
+			int k;
+			put(2, "NEZHA STUB: at=");
+			puth(a);
+			put(2, " w=");
+			for (k = 0; k < 8; k++) {
+				puth((unsigned long long)*(volatile unsigned int *)(uintptr_t)(a + (unsigned long long)k * 4));
+				put(2, ",");
+			}
+			put(2, "\n");
+			{
+				unsigned long long g2 = 0x1e1d36510ULL + (unsigned long long)slide;
+				unsigned long long v2 = *(volatile unsigned long long *)(uintptr_t)g2;
+				put(2, "NEZHA STUB: got2=");
+				puth(g2);
+				put(2, " val=");
+				puth(v2);
+				put(2, "\n");
+			}
+		}
 		async_probe();
 	}
 }
