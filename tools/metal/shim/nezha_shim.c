@@ -325,6 +325,20 @@ static void runtime_async_test(void)
 	put(2, "\n");
 	af(gq, (void *)0x5678, lsd_async_cb);
 	put(2, "NEZHA RTASYNC: queued\n");
+	{
+		typedef void *(*qc_t)(const char *, void *);
+		qc_t qc = (qc_t)dlsym((void *)-2, "dispatch_queue_create");
+		if (qc) {
+			void *pq = qc("nezha.test.q", (void *)0);
+			put(2, "NEZHA RTASYNC: pq=");
+			puth((unsigned long long)(uintptr_t)pq);
+			put(2, "\n");
+			if (pq) {
+				af(pq, (void *)0x9abc, lsd_async_cb);
+				put(2, "NEZHA RTASYNC: queued pq\n");
+			}
+		}
+	}
 }
 
 static void lsd_sync_common(void *q, void *blk, void (*orig)(void *, void *), int tag)
@@ -577,6 +591,34 @@ static void unfair_lock_wrap(void *lock, unsigned long options)
 	g_unfair_orig(lock, options);
 }
 
+/* dispatch_semaphore_wait via the CoreServices GOT slot 0x1dac9be78. Logs the semaphore
+ * pointer/timeout; for a forever wait it does a non-blocking try and reports the result. */
+static long (*g_semwait_orig)(void *, unsigned long long);
+static int g_semwait_n;
+static long semwait_wrap(void *sem, unsigned long long timeout)
+{
+	long r;
+	if (g_semwait_n < 200) {
+		char b[160];
+		int n;
+		g_semwait_n++;
+		n = snprintf(b, sizeof(b), "NEZHA SEMWAIT: sem=%llx timeout=%llx\n",
+			     (unsigned long long)(uintptr_t)sem, timeout);
+		if (n > 0 && n < (int)sizeof(b))
+			write(2, b, (size_t)n);
+	}
+	if (timeout == ~0ULL) {
+		char b[128];
+		int n;
+		r = g_semwait_orig(sem, 0);
+		n = snprintf(b, sizeof(b), "NEZHA SEMWAIT: nonblock ret=%ld\n", r);
+		if (n > 0 && n < (int)sizeof(b))
+			write(2, b, (size_t)n);
+		return r;
+	}
+	return g_semwait_orig(sem, timeout);
+}
+
 static void lsd_probe(void)
 {
 	unsigned int n = _dyld_image_count(), i;
@@ -669,6 +711,27 @@ static void lsd_probe(void)
 				puth(s3);
 				put(2, " val=");
 				puth(v3);
+				put(2, "\n");
+			}
+		}
+		{
+			unsigned long long g4 = 0x1dac9be78ULL + (unsigned long long)slide;
+			unsigned long long p4 = g4 & ~0x3FFFULL;
+			unsigned long long e4 = (g4 + 8 + 0x3FFFULL) & ~0x3FFFULL;
+			int kr4 = mach_vm_protect(mach_task_self_, p4, e4 - p4, 0, 1 | 2 | 0x10);
+			if (kr4 == 0) {
+				void *o4 = *(void **)(uintptr_t)g4;
+				g_semwait_orig = (long (*)(void *, unsigned long long))o4;
+				*(void **)(uintptr_t)g4 = (void *)&semwait_wrap;
+				mach_vm_protect(mach_task_self_, p4, e4 - p4, 0, 1 | 4);
+				put(2, "NEZHA SEMWAIT: patched got=");
+				puth(g4);
+				put(2, " orig=");
+				puth((unsigned long long)(uintptr_t)o4);
+				put(2, "\n");
+			} else {
+				put(2, "NEZHA SEMWAIT: vm_protect failed kr=");
+				puth((unsigned long long)kr4);
 				put(2, "\n");
 			}
 		}
