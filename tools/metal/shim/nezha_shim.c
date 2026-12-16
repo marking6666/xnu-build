@@ -428,7 +428,7 @@ static void runtime_async_test(void)
 		volatile unsigned long long *gw = (volatile unsigned long long *)(uintptr_t)gq;
 		int k;
 		put(2, "NEZHA RTASYNC: gq words=");
-		for (k = 0; k < 16; k++) {
+		for (k = 0; k < 24; k++) {
 			puth(gw[k]);
 			put(2, ",");
 		}
