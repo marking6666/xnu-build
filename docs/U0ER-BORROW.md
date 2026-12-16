@@ -695,6 +695,19 @@ SpringBoard 栈还是同一个 `CoreServices +0xc84fc` 等 lsd 回话。
   然后把它改成指向 shim 的 wrapper（vm_protect COW 改 vtable 数据页）来抓 root queue 的 push 调用。
 - 现场：pinned pack `pack-sb74.img`。
 
+## 32. 2026-12-16 晚上 8：vtable dq_push 钩子挂上了，确认全局队列 push 真的被调用
+
+- 在 runtime_async_test 里，把全局队列 vtable 的第 11 个字（dq_push 槽，之前 dump 是 libdispatch+0x70e6c）
+  用 vm_protect(COPY) 改成指向 shim 的 `gpush_wrap`（签名 `(dq, dou, qos)`），调用后再还原。
+- 结果（log-gpush，sb75）：
+  - 钩子生效：`NEZHA GPUSH: dq=1f08d85c0 dou=103500700 qos=4` 等 **58 次**，无崩溃；
+  - 说明全局队列的 `dq_push` 确实被调用（我们的 dispatch_async_f 走到了这一步），
+    也就是说 slot 11 = dq_push 认对了。
+  - 顺便确认另一个槽（第 10 个字，libdispatch+0x70e78）应该是 dq_wakeup，下一步同样挂。
+- 现在的状态：push → （内部）poke → kernel threadreq/wakeup 都发生了，
+  worker 醒来后还是没有 drain；下一步把 dq_wakeup 槽也挂上，看 wakeup 有没有被调用、参数如何。
+- 现场：pinned pack `pack-sb75.img`。
+
 ## 29. 2026-12-16 晚上 5：poke → threadreq → wake 都发生了，但 block 还是不跑
 
 - 读 libdispatch 源码得到的路径：
