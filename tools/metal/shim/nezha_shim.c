@@ -615,6 +615,26 @@ static void async_probe(void)
 			puth((unsigned long long)(uintptr_t)sym);
 			put(2, "\n");
 		}
+		{
+			static const char *inames[] = {
+				"_dispatch_event_loop_merge", "_dispatch_workloop_worker_thread",
+				"_dispatch_wlh_worker_thread", "_dispatch_root_queue_drain",
+				"_dispatch_kevent_workloop_poke", "_dispatch_queue_wakeup",
+				"_dispatch_lane_drain", "_dispatch_root_queue_poke_and_wakeup",
+				"_dispatch_root_queue_poke", "_dispatch_wlh_worker_thread_init",
+				"_dispatch_adopt_wlh", "_dispatch_queue_push_queue",
+				"_dispatch_kevent_worker_thread", "_dispatch_worker_thread2",
+			};
+			int i;
+			for (i = 0; i < (int)(sizeof(inames) / sizeof(inames[0])); i++) {
+				void *sym = dlsym((void *)-2, inames[i]);
+				put(2, "NEZHA IDLSYM: ");
+				put(2, inames[i]);
+				put(2, "=");
+				puth((unsigned long long)(uintptr_t)sym);
+				put(2, "\n");
+			}
+		}
 	}
 }
 
