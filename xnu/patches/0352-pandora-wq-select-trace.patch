@@ -1,0 +1,55 @@
+WORKQ: trace the threadreq select and run-thread path (patch 0352).
+
+--- a/bsd/pthread/pthread_workqueue.c
++++ b/bsd/pthread/pthread_workqueue.c
+@@ -4269,6 +4269,17 @@
+ 	bool is_creator = (wq->wq_creator == uth);
+ 	bool schedule_creator = false;
+ 
++	{
++		static unsigned int sweet_wq4e;
++		if (p && sweet_wq4e < 400 && (strcmp(p->p_comm, "lsd") == 0 || strcmp(p->p_comm, "SpringBoard") == 0)) {
++			sweet_wq4e++;
++			printf("SWEET WQ4: sel n=%u pid=%d comm=%s tid=%d cr=%d nthr=%d idle=%d req=%d\n",
++			    sweet_wq4e, proc_getpid(p), p->p_comm, (int)uthread_tid(uth),
++			    (int)is_creator, (int)wq->wq_nthreads, (int)wq->wq_thidlecount,
++			    (int)wq->wq_reqcount);
++		}
++	}
++
+ 	if (__improbable(_wq_exiting(wq))) {
+ 		WQ_TRACE_WQ(TRACE_wq_select_threadreq | DBG_FUNC_NONE, wq, 0, 0, 0);
+ 		goto park;
+@@ -4280,6 +4291,16 @@
+ 	}
+ 
+ 	req = workq_threadreq_select(wq, uth);
++	{
++		static unsigned int sweet_wq4s;
++		if (p && sweet_wq4s < 400 && (strcmp(p->p_comm, "lsd") == 0 || strcmp(p->p_comm, "SpringBoard") == 0)) {
++			sweet_wq4s++;
++			printf("SWEET WQ4: selres n=%u pid=%d comm=%s tid=%d req=%p trflags=%x count=%u cr=%d\n",
++			    sweet_wq4s, proc_getpid(p), p->p_comm, (int)uthread_tid(uth),
++			    (void *)req, req ? (unsigned)req->tr_flags : 0u,
++			    req ? (unsigned)req->tr_count : 0u, (int)is_creator);
++		}
++	}
+ 	if (__improbable(req == NULL)) {
+ 		WQ_TRACE_WQ(TRACE_wq_select_threadreq | DBG_FUNC_NONE, wq, 2, 0, 0);
+ 		goto park;
+@@ -4434,6 +4455,15 @@
+ #endif
+ 	}
+ 
++	{
++		static unsigned int sweet_wq4r;
++		if (p && sweet_wq4r < 400 && (strcmp(p->p_comm, "lsd") == 0 || strcmp(p->p_comm, "SpringBoard") == 0)) {
++			sweet_wq4r++;
++			printf("SWEET WQ4: run n=%u pid=%d comm=%s tid=%d trflags=%x up=%x cr=%d\n",
++			    sweet_wq4r, proc_getpid(p), p->p_comm, (int)uthread_tid(uth),
++			    (unsigned)tr_flags, upcall_flags, (int)is_creator);
++		}
++	}
+ 	workq_setup_and_run(p, uth, setup_flags);
+ 	__builtin_unreachable();
+ 
