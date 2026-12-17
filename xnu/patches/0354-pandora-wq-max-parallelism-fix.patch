@@ -1,26 +1,20 @@
-WORKQ: fix wq_max_parallelism[] falling to 0 on PANDORA (patch 0354).
+WORKQ: constrained allowance fallback when wq_max_parallelism is 0 (patch 0354 rev B).
 
 --- a/bsd/pthread/pthread_workqueue.c
 +++ b/bsd/pthread/pthread_workqueue.c
-@@ -2060,8 +2060,19 @@
- 		wq_death_max_load = (uint16_t)fls(num_cpus) + 1;
- 
- 		for (thread_qos_t qos = WORKQ_THREAD_QOS_MIN; qos <= WORKQ_THREAD_QOS_MAX; qos++) {
--			wq_max_parallelism[_wq_bucket(qos)] =
--			    qos_max_parallelism(qos, QOS_PARALLELISM_COUNT_LOGICAL);
-+			uint32_t sweet_mp = qos_max_parallelism(qos, QOS_PARALLELISM_COUNT_LOGICAL);
-+			if (sweet_mp == 0) {
-+				sweet_mp = num_cpus ? num_cpus : 1;
-+				{
-+					static int sweet_mp_logged;
-+					if (!sweet_mp_logged) {
-+						sweet_mp_logged = 1;
-+						printf("SWEET WQ6: fallback max_parallelism qos=%d -> %u (num_cpus=%u)\n",
-+						    (int)qos, sweet_mp, num_cpus);
-+					}
-+				}
-+			}
-+			wq_max_parallelism[_wq_bucket(qos)] = sweet_mp;
+@@ -3821,6 +3821,15 @@
  		}
- 
- 		wq_max_cooperative_threads = num_cpus;
+ 	}
+ 	count = wq_max_parallelism[_wq_bucket(at_qos)];
++	if (count == 0) {
++		static int sweet_allow_once;
++		count = wq_max_cooperative_threads ? wq_max_cooperative_threads : 1;
++		if (!sweet_allow_once) {
++			sweet_allow_once = 1;
++			printf("SWEET WQ7: allowance fallback count=%u (coop=%u)\n",
++			    count, wq_max_cooperative_threads);
++		}
++	}
+ 	if (count > thactive_count + busycount) {
+ 		count -= thactive_count + busycount;
+ 		WQ_TRACE_WQ(TRACE_wq_constrained_admission | DBG_FUNC_NONE, wq, 2,
