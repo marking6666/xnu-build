@@ -1,0 +1,26 @@
+--- a/bsd/sweet_hfs/core/hfs_cnode.c
++++ b/bsd/sweet_hfs/core/hfs_cnode.c
+@@ -942,6 +942,23 @@
+ 			(attrp->ca_blocks < forkp->cf_blocks ||
+ 			 howmany((uint64_t)forkp->cf_size, hfsmp->blockSize) > forkp->cf_blocks ||
+ 			 (vtype == VLNK && (uint64_t)forkp->cf_size > MAXPATHLEN)))) {
++		/* HFSVDIAG (temporary): what does the failing fork look like? */
++		{
++			static u_int32_t hfs_vdiag_n;
++			hfs_vdiag_n++;
++			if (hfs_vdiag_n <= 60 || (hfs_vdiag_n % 500) == 0) {
++				boolean_t has_name = (descp != NULL && descp->cd_nameptr != NULL && descp->cd_namelen > 0);
++				printf("HFSVDIAG: n=%u fileid=%u vtype=%d mode=%o ca_blocks=%u cf_blocks=%u cf_size=%lld bsize=%u name=%.*s\n",
++				    (unsigned)hfs_vdiag_n,
++				    (unsigned)attrp->ca_fileid, (int)vtype, (unsigned)attrp->ca_mode,
++				    (unsigned)attrp->ca_blocks,
++				    forkp ? (unsigned)forkp->cf_blocks : 0u,
++				    forkp ? (long long)forkp->cf_size : 0LL,
++				    (unsigned)hfsmp->blockSize,
++				    has_name ? (int)descp->cd_namelen : 3,
++				    has_name ? (const char *)descp->cd_nameptr : "nil");
++			}
++		}
+ 		/* Mark the FS as corrupt and bail out */
+ 		hfs_mark_inconsistent(hfsmp, HFS_INCONSISTENCY_DETECTED);
+ 		retval = EINVAL;
