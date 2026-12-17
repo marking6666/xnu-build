@@ -36,10 +36,18 @@ diff --git a/iokit/Kernel/arm/SweetFramebuffer.cpp b/iokit/Kernel/arm/SweetFrame
  				uint32_t px0 = (uint32_t)(((uint64_t)dx * fWidth + fLogicalW - 1) / fLogicalW);
  				uint32_t px1 = (uint32_t)MIN(((uint64_t)(dx + w) * fWidth + fLogicalW - 1) / fLogicalW,
  				    (uint64_t)fWidth);
-@@ -1877,6 +1894,14 @@
+@@ -1877,19 +1894,45 @@
  				uint32_t py1 = (uint32_t)MIN(((uint64_t)(dy + h) * fHeight + fLogicalH - 1) / fLogicalH,
  				    (uint64_t)fHeight);
  				uint32_t k = sweet_fb_dim;
+-				for (uint32_t Y = py0; Y < py1; Y++) {
+-					uint32_t ly = (uint32_t)((uint64_t)Y * fLogicalH / fHeight);
+-					const uint32_t *srow = (const uint32_t *)(src + s->offset +
+-					    (uint64_t)(sy + (int32_t)ly - dy) * s->bytesPerRow);
+-					uint32_t *drow = (uint32_t *)(fPixels + (uint64_t)Y * fRowBytes);
+-					if (k >= 256) {
+-						for (uint32_t X = px0; X < px1; X++) {
+-							drow[X] = srow[sx + (int32_t)fFillX[X] - dx];
 +				{
 +					static unsigned ffill_diag2;
 +					if (ffill_diag2 < 60) {
@@ -48,6 +56,40 @@ diff --git a/iokit/Kernel/arm/SweetFramebuffer.cpp b/iokit/Kernel/arm/SweetFrame
 +						    ffill_diag2, px0, px1, py0, py1, fWidth, fHeight, fLogicalW, fLogicalH, k);
 +					}
 +				}
- 				for (uint32_t Y = py0; Y < py1; Y++) {
- 					uint32_t ly = (uint32_t)((uint64_t)Y * fLogicalH / fHeight);
- 					const uint32_t *srow = (const uint32_t *)(src + s->offset +
++				/*
++				 * 0372 perf: the source (GPU output) and the panel memory are mapped
++				 * non-cacheable; per-pixel word stores to them cost seconds per frame.
++				 * Copy the source row once per distinct row, scale into a cached row
++				 * buffer, then write the panel one memcpy per row.
++				 */
++				{
++					static uint32_t ffill_src[2048];
++					static uint32_t ffill_out[2048];
++					uint32_t lastY = ~0u;
++
++					for (uint32_t Y = py0; Y < py1; Y++) {
++						uint32_t ly = (uint32_t)((uint64_t)Y * fLogicalH / fHeight);
++						if (ly != lastY) {
++							const uint32_t *srow = (const uint32_t *)(src + s->offset +
++							    (uint64_t)(sy + (int32_t)ly - dy) * s->bytesPerRow);
++							memcpy(ffill_src, srow + sx, (size_t)w * 4);
++							lastY = ly;
+ 						}
+-					} else {
+-						for (uint32_t X = px0; X < px1; X++) {
+-							drow[X] = sweet_fb_scale(srow[sx + (int32_t)fFillX[X] - dx], k);
++						uint32_t *o = ffill_out;
++						if (k >= 256) {
++							for (uint32_t X = px0; X < px1; X++) {
++								*o++ = ffill_src[(int32_t)fFillX[X] - dx];
++							}
++						} else {
++							for (uint32_t X = px0; X < px1; X++) {
++								*o++ = sweet_fb_scale(ffill_src[(int32_t)fFillX[X] - dx], k);
++							}
+ 						}
++						memcpy((uint32_t *)(fPixels + (uint64_t)Y * fRowBytes) + px0, ffill_out,
++						    (size_t)(px1 - px0) * 4);
+ 					}
+ 				}
+ 				cpuFrame = true;
