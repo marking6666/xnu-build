@@ -1,7 +1,7 @@
 diff --git a/iokit/Kernel/arm/SweetFramebuffer.cpp b/iokit/Kernel/arm/SweetFramebuffer.cpp
 --- a/iokit/Kernel/arm/SweetFramebuffer.cpp
 +++ b/iokit/Kernel/arm/SweetFramebuffer.cpp
-@@ -1459,6 +1459,12 @@
+@@ -1423,6 +1423,12 @@
  bool
  AppleCLCD::scanPresent(const uint8_t *rec, uint32_t mask)
  {
@@ -14,7 +14,7 @@ diff --git a/iokit/Kernel/arm/SweetFramebuffer.cpp b/iokit/Kernel/arm/SweetFrame
  	if (!fScanWanted || !fConsolePaused || fPowerOff || sweet_fb_dim < 256) {
  		return false;
  	}
-@@ -1924,8 +1930,19 @@
+@@ -1868,8 +1874,19 @@
  			}
  			uint64_t lastf = (uint64_t)s->offset + (uint64_t)(sy + h - 1) * s->bytesPerRow +
  			    (uint64_t)(sx + w) * 4;
@@ -36,10 +36,10 @@ diff --git a/iokit/Kernel/arm/SweetFramebuffer.cpp b/iokit/Kernel/arm/SweetFrame
  				uint32_t px0 = (uint32_t)(((uint64_t)dx * fWidth + fLogicalW - 1) / fLogicalW);
  				uint32_t px1 = (uint32_t)MIN(((uint64_t)(dx + w) * fWidth + fLogicalW - 1) / fLogicalW,
  				    (uint64_t)fWidth);
-@@ -1934,6 +1951,14 @@
+@@ -1877,6 +1894,14 @@
+ 				uint32_t py1 = (uint32_t)MIN(((uint64_t)(dy + h) * fHeight + fLogicalH - 1) / fLogicalH,
  				    (uint64_t)fHeight);
  				uint32_t k = sweet_fb_dim;
- 				uint32_t lastY = ~0u;
 +				{
 +					static unsigned ffill_diag2;
 +					if (ffill_diag2 < 60) {
