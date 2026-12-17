@@ -1,0 +1,42 @@
+--- a/bsd/sweet_hfs/core/hfs_vfsops.c
++++ b/bsd/sweet_hfs/core/hfs_vfsops.c
+@@ -4433,9 +4433,39 @@
+  * a repair operation fails.  The bit should be cleared only from file system 
+  * verify/repair utility like fsck_hfs when a verify/repair succeeds.
+  */
++/*
++ * HFSDIAG (temporary): attribute repeated inconsistency marks to a call site.
++ * Prints the first three and then every 500th hit per (return address, reason).
++ */
++struct hfs_diag_slot { void *ra; u_int32_t reason; u_int32_t count; };
++static struct hfs_diag_slot hfs_diag_slots[64];
++static unsigned int hfs_diag_next;
++
++static void
++hfs_mark_diag(void *ra, u_int32_t reason)
++{
++	unsigned int i;
++
++	for (i = 0; i < 64; i++) {
++		if (hfs_diag_slots[i].ra == ra && hfs_diag_slots[i].reason == reason) {
++			hfs_diag_slots[i].count++;
++			if (hfs_diag_slots[i].count <= 3 || (hfs_diag_slots[i].count % 500) == 0)
++				printf("HFSDIAG: ra=%p reason=%u count=%u\n", ra, reason, hfs_diag_slots[i].count);
++			return;
++		}
++	}
++	i = hfs_diag_next;
++	hfs_diag_next = (hfs_diag_next + 1) % 64;
++	hfs_diag_slots[i].ra = ra;
++	hfs_diag_slots[i].reason = reason;
++	hfs_diag_slots[i].count = 1;
++	printf("HFSDIAG: ra=%p reason=%u count=1\n", ra, reason);
++}
++
+ void hfs_mark_inconsistent(struct hfsmount *hfsmp,
+ 								  hfs_inconsistency_reason_t reason)
+ {
++	hfs_mark_diag(__builtin_return_address(0), (u_int32_t)reason);
+ 	hfs_lock_mount (hfsmp);
+ 	if ((hfsmp->vcbAtrb & kHFSVolumeInconsistentMask) == 0) {
+ 		hfsmp->vcbAtrb |= kHFSVolumeInconsistentMask;
