@@ -1,0 +1,29 @@
+--- a/bsd/sweet_hfs/core/hfs_cnode.c
++++ b/bsd/sweet_hfs/core/hfs_cnode.c
+@@ -937,6 +937,26 @@
+ 	wantrsrc = flags & GNV_WANTRSRC;
+ 
+ 	/* Sanity checks: */
++	/*
++	 * 0371: a catalog fork that claims more logical bytes than its allocated blocks
++	 * can hold (runtime sqlite WAL/SHM, seed, log files) is clamped to the allocated
++	 * extent instead of failing every lookup with EINVAL and marking the volume.
++	 */
++	if (forkp != NULL && vtype == VREG &&
++	    howmany((uint64_t)forkp->cf_size, hfsmp->blockSize) > forkp->cf_blocks &&
++	    attrp->ca_blocks >= forkp->cf_blocks) {
++		static u_int32_t hfs_clamp_n;
++		off_t clamped = (off_t)forkp->cf_blocks * (off_t)hfsmp->blockSize;
++
++		if (hfs_clamp_n < 64) {
++			printf("HFSFIX: fileid=%u size=%lld -> %lld blocks=%u bsize=%u\n",
++			    (unsigned)attrp->ca_fileid, (long long)forkp->cf_size,
++			    (long long)clamped, (unsigned)forkp->cf_blocks,
++			    (unsigned)hfsmp->blockSize);
++		}
++		hfs_clamp_n++;
++		forkp->cf_size = clamped;
++	}
+ 	if (vtype == VBAD ||
+ 		(vtype != VDIR && forkp &&
+ 			(attrp->ca_blocks < forkp->cf_blocks ||
