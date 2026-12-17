@@ -1,0 +1,15 @@
+--- a/iokit/Kernel/arm/SweetFramebuffer.cpp
++++ b/iokit/Kernel/arm/SweetFramebuffer.cpp
+@@ -1459,6 +1459,12 @@
+ bool
+ AppleCLCD::scanPresent(const uint8_t *rec, uint32_t mask)
+ {
++	if (fFill) {
++		/* 0372: with sweetfb_fill=1 the DPU scanout path does not work on this
++		 * panel (black screen, SpringBoard crash loop).  Leave the frame to
++		 * present(), whose CPU scaler writes the whole panel memory. */
++		return false;
++	}
+ 	if (!fScanWanted || !fConsolePaused || fPowerOff || sweet_fb_dim < 256) {
+ 		return false;
+ 	}
