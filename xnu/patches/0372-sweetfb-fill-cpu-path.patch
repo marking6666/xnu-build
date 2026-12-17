@@ -1,3 +1,4 @@
+diff --git a/iokit/Kernel/arm/SweetFramebuffer.cpp b/iokit/Kernel/arm/SweetFramebuffer.cpp
 --- a/iokit/Kernel/arm/SweetFramebuffer.cpp
 +++ b/iokit/Kernel/arm/SweetFramebuffer.cpp
 @@ -1459,6 +1459,12 @@
@@ -13,3 +14,40 @@
  	if (!fScanWanted || !fConsolePaused || fPowerOff || sweet_fb_dim < 256) {
  		return false;
  	}
+@@ -1924,8 +1930,19 @@
+ 			}
+ 			uint64_t lastf = (uint64_t)s->offset + (uint64_t)(sy + h - 1) * s->bytesPerRow +
+ 			    (uint64_t)(sx + w) * 4;
+-			if (src != 0 && bpe == 4 && w > 0 && h > 0 && s->elementWidth == 1 &&
+-			    s->elementHeight == 1 && s->memory != NULL && lastf <= s->memory->getLength()) {
++			const bool ffill_ok = src != 0 && bpe == 4 && w > 0 && h > 0 && s->elementWidth == 1 &&
++			    s->elementHeight == 1 && s->memory != NULL && lastf <= s->memory->getLength();
++			{
++				static unsigned ffill_diag;
++				if (ffill_diag < 60) {
++					ffill_diag++;
++					IOLog("SWEET FB FILLDIAG: n=%u layer=%u w=%d h=%d sx=%d sy=%d dx=%d dy=%d src=%d bpe=%u ew=%u eh=%u memlen=%llu lastf=%llu ok=%d dim=%u\n",
++					    ffill_diag, layer, w, h, sx, sy, dx, dy, src != 0, bpe, s->elementWidth,
++					    s->elementHeight, (unsigned long long)(s->memory ? s->memory->getLength() : 0),
++					    (unsigned long long)lastf, (int)ffill_ok, sweet_fb_dim);
++				}
++			}
++			if (ffill_ok) {
+ 				uint32_t px0 = (uint32_t)(((uint64_t)dx * fWidth + fLogicalW - 1) / fLogicalW);
+ 				uint32_t px1 = (uint32_t)MIN(((uint64_t)(dx + w) * fWidth + fLogicalW - 1) / fLogicalW,
+ 				    (uint64_t)fWidth);
+@@ -1934,6 +1951,14 @@
+ 				    (uint64_t)fHeight);
+ 				uint32_t k = sweet_fb_dim;
+ 				uint32_t lastY = ~0u;
++				{
++					static unsigned ffill_diag2;
++					if (ffill_diag2 < 60) {
++						ffill_diag2++;
++						IOLog("SWEET FB FILLDIAG: n=%u rect px %u..%u py %u..%u fw=%u fh=%u lw=%u lh=%u k=%u\n",
++						    ffill_diag2, px0, px1, py0, py1, fWidth, fHeight, fLogicalW, fLogicalH, k);
++					}
++				}
+ 				for (uint32_t Y = py0; Y < py1; Y++) {
+ 					uint32_t ly = (uint32_t)((uint64_t)Y * fLogicalH / fHeight);
+ 					const uint32_t *srow = (const uint32_t *)(src + s->offset +
