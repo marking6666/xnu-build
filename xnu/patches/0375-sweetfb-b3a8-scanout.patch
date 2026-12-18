@@ -1,0 +1,12 @@
+--- a/iokit/Kernel/arm/SweetFramebuffer.cpp
++++ b/iokit/Kernel/arm/SweetFramebuffer.cpp
+@@ -1490,7 +1490,8 @@
+ 	}
+ 	const uint8_t *a = rec + 0x64 + 16 * layer, *b = rec + 0xc4 + 16 * layer;
+ 	SweetSurface *s = sweet_surface_copy(get32(rec, 0x54 + 4 * layer));
+-	const bool ok = s != NULL && s != fSurface && s->memory != NULL && s->pixelFormat == SWEET_FB_FORMAT_BGRA &&
++	const bool ok = s != NULL && s != fSurface && s->memory != NULL &&
++	    (s->pixelFormat == SWEET_FB_FORMAT_BGRA || s->pixelFormat == 0x62336138u) &&
+ 	    s->bytesPerElement == 4 && s->elementWidth == 1 && s->elementHeight == 1 && s->width == fLogicalW &&
+ 	    s->height == fLogicalH && s->bytesPerRow < 0x10000 && (s->offset & 0xf) == 0 &&
+ 	    (uint64_t)s->offset + (uint64_t)s->bytesPerRow * s->height <= s->memory->getLength() &&
